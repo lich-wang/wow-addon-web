@@ -26,6 +26,7 @@ export const REQUIRED_ADDON_IDS = [
   'bagnon',
   'blackthornes-tradeskills',
   'dungeonsforever',
+  'fogger',
   'forever-mouse-tooltip',
   'icehud',
   'lueur',

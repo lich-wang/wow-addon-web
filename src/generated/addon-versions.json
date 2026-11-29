@@ -11,6 +11,10 @@
     "version": "v2.1.141",
     "source": "https://edge.forgecdn.net/files/9874/546/DungeonsForever2.1.141.zip"
   },
+  "fogger": {
+    "version": "v3.3.1",
+    "source": "https://edge.forgecdn.net/files/9870/861/Fogger-3.3.1.zip"
+  },
   "forever-mouse-tooltip": {
     "version": "v0.2.0",
     "source": "https://github.com/Ninjaskurk/forever-mouse-tooltip/releases/download/v0.2.0/ForeverMouseTooltip-0.2.0.zip"

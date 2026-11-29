@@ -10,6 +10,7 @@ import { syncFlavorTocs, validateFlavorTocs } from './bundled-tocs.js';
 import { describeHosting, verifyAddonHosting } from './addon-hosting.js';
 import { buildChunkManifest, chunkBuffer } from './openmap-chunks.js';
 import { patchForeverMouseTooltip } from './locales/tooltip.js';
+import { patchFogger } from './locales/fogger.js';
 import {
   buildWoWFAddon,
   hasValidZoneQuestsBuffer,
@@ -1036,7 +1037,33 @@ async function processSpellActivationOverlay() {
 }
 
 // ---------------------------------------------------------------------------
-// 11. 巫妖王的无限百科 (Offline In-Game Guide for WoW Forever)
+// 11. Fogger (Volumetric Fog & Clutter Remover for WoW Forever)
+// ---------------------------------------------------------------------------
+async function processFogger() {
+  let url = 'https://edge.forgecdn.net/files/9870/861/Fogger-3.3.1.zip';
+  const latest = await getLatestCurseForgeFile(
+    1809828,
+    (name, file) =>
+      /^Fogger-[\d.]+\.zip$/i.test(name) &&
+      (!Array.isArray(file?.gameVersionTypeIds) || file.gameVersionTypeIds.includes(FOREVER_GAME_VERSION_TYPE_ID))
+  );
+  if (latest?.url) url = latest.url;
+
+  const outPath = path.join(OUTPUT_DIR, 'fogger.zip');
+  const buf = await downloadBuffer(url, 'fogger.zip');
+  const zip = await JSZip.loadAsync(buf);
+
+  console.log('Injecting full zhCN localization for Fogger...');
+  await patchFogger(zip);
+
+  const outBuf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 9 } });
+  fs.writeFileSync(outPath, outBuf);
+  recordBundledVersion('fogger', await readTocVersion(zip, 'Fogger/Fogger.toc'), url);
+  console.log(`[✓] fogger.zip generated (${(outBuf.length / (1024 * 1024)).toFixed(2)} MB)`);
+}
+
+// ---------------------------------------------------------------------------
+// 12. 巫妖王的无限百科 (Offline In-Game Guide for WoW Forever)
 // ---------------------------------------------------------------------------
 async function processWoWF(questieDbBuf = null) {
   const { zip, source } = await buildWoWFAddon(OUTPUT_DIR, UPSTREAM_CACHE_DIR, getHeadersForUrl, questieDbBuf);
@@ -1175,6 +1202,13 @@ async function main() {
     writeBundledVersions();
     return;
   }
+  if (onlyArg === 'fogger') {
+    await processFogger();
+    await finalizeBundledTocs(['fogger.zip']);
+    writeBundledVersions();
+    console.log(describeHosting(verifyAddonHosting({ ids: ['fogger'], addonsDir: OUTPUT_DIR })));
+    return;
+  }
 
   console.log('=== Fetching & Bundling Curated Addons for wow.lich.tech ===');
   await ensureClientBinaries();
@@ -1188,12 +1222,13 @@ async function main() {
   await processForeverMouseTooltip();
   await processOpenMap();
   await processSpellActivationOverlay();
+  await processFogger();
   await processWoWF(questieDbBuf);
   await finalizeBundledTocs();
   writeBundledVersions();
   // 硬约束：每个插件的安装包都必须能在 public/ 下找到，绝不允许线上回退到外部下载源
   console.log(describeHosting(verifyAddonHosting({ ids: Object.keys(bundledVersions), addonsDir: OUTPUT_DIR })));
-  console.log('=== All 11 Addons successfully bundled & localized into public/addons/ ===');
+  console.log('=== All 12 Addons successfully bundled & localized into public/addons/ ===');
 }
 
 main().catch(err => {
