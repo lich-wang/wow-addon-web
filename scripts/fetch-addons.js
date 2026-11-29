@@ -11,6 +11,7 @@ import { describeHosting, verifyAddonHosting } from './addon-hosting.js';
 import { buildChunkManifest, chunkBuffer } from './openmap-chunks.js';
 import { patchForeverMouseTooltip } from './locales/tooltip.js';
 import { patchFogger } from './locales/fogger.js';
+import { patchLayerAnarchy } from './locales/layerAnarchy.js';
 import {
   buildWoWFAddon,
   hasValidZoneQuestsBuffer,
@@ -1063,7 +1064,28 @@ async function processFogger() {
 }
 
 // ---------------------------------------------------------------------------
-// 12. 巫妖王的无限百科 (Offline In-Game Guide for WoW Forever)
+// 12. Layer Anarchy (Cross-Network Layer Swapper for WoW Forever)
+// ---------------------------------------------------------------------------
+async function processLayerAnarchy() {
+  let url = 'https://github.com/srhinos/LayerAnarchy/releases/download/v0.2.4/LayerAnarchy-v0.2.4-forever.zip';
+  const latest = await getLatestGitHubRelease('srhinos/LayerAnarchy', name => /^LayerAnarchy-.*-forever\.zip$/i.test(name));
+  if (latest?.url) url = latest.url;
+
+  const outPath = path.join(OUTPUT_DIR, 'layer-anarchy.zip');
+  const buf = await downloadBuffer(url, 'layer-anarchy.zip');
+  const zip = await JSZip.loadAsync(buf);
+
+  console.log('Injecting full zhCN localization for Layer Anarchy...');
+  await patchLayerAnarchy(zip);
+
+  const outBuf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 9 } });
+  fs.writeFileSync(outPath, outBuf);
+  recordBundledVersion('layer-anarchy', await readTocVersion(zip, 'LayerAnarchy/LayerAnarchy.toc'), url);
+  console.log(`[✓] layer-anarchy.zip generated (${(outBuf.length / (1024 * 1024)).toFixed(2)} MB)`);
+}
+
+// ---------------------------------------------------------------------------
+// 13. 巫妖王的无限百科 (Offline In-Game Guide for WoW Forever)
 // ---------------------------------------------------------------------------
 async function processWoWF(questieDbBuf = null) {
   const { zip, source } = await buildWoWFAddon(OUTPUT_DIR, UPSTREAM_CACHE_DIR, getHeadersForUrl, questieDbBuf);
@@ -1209,6 +1231,13 @@ async function main() {
     console.log(describeHosting(verifyAddonHosting({ ids: ['fogger'], addonsDir: OUTPUT_DIR })));
     return;
   }
+  if (onlyArg === 'layer-anarchy' || onlyArg === 'layeranarchy') {
+    await processLayerAnarchy();
+    await finalizeBundledTocs(['layer-anarchy.zip']);
+    writeBundledVersions();
+    console.log(describeHosting(verifyAddonHosting({ ids: ['layer-anarchy'], addonsDir: OUTPUT_DIR })));
+    return;
+  }
 
   console.log('=== Fetching & Bundling Curated Addons for wow.lich.tech ===');
   await ensureClientBinaries();
@@ -1223,12 +1252,13 @@ async function main() {
   await processOpenMap();
   await processSpellActivationOverlay();
   await processFogger();
+  await processLayerAnarchy();
   await processWoWF(questieDbBuf);
   await finalizeBundledTocs();
   writeBundledVersions();
   // 硬约束：每个插件的安装包都必须能在 public/ 下找到，绝不允许线上回退到外部下载源
   console.log(describeHosting(verifyAddonHosting({ ids: Object.keys(bundledVersions), addonsDir: OUTPUT_DIR })));
-  console.log('=== All 12 Addons successfully bundled & localized into public/addons/ ===');
+  console.log('=== All 13 Addons successfully bundled & localized into public/addons/ ===');
 }
 
 main().catch(err => {

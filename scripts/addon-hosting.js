@@ -29,6 +29,7 @@ export const REQUIRED_ADDON_IDS = [
   'fogger',
   'forever-mouse-tooltip',
   'icehud',
+  'layer-anarchy',
   'lueur',
   'openmap',
   'questie-forever',
