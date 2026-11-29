@@ -4,8 +4,8 @@
     "source": "https://edge.forgecdn.net/files/9848/799/Bagnon-12.1.14.zip"
   },
   "blackthornes-tradeskills": {
-    "version": "v1.52.0",
-    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.52.0/Blackthornes_TS-v1.52.0-forever.zip"
+    "version": "v1.53.0",
+    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.53.0/Blackthornes_TS-v1.53.0-forever.zip"
   },
   "dungeonsforever": {
     "version": "v2.1.142",
@@ -32,7 +32,7 @@
     "source": "https://edge.forgecdn.net/files/9661/950/Lueur-2.0.0.zip"
   },
   "openmap": {
-    "version": "v0.8.14",
+    "version": "v0.8.15",
     "source": "/addons/openmap/parts.json"
   },
   "questie-forever": {
