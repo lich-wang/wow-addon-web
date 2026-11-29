@@ -23,6 +23,10 @@
     "version": "v1.17.33",
     "source": "https://github.com/parnic/ice-hud/releases/download/v1.17.33/IceHUD-v1.17.33.zip"
   },
+  "layer-anarchy": {
+    "version": "v0.2.4",
+    "source": "https://github.com/srhinos/LayerAnarchy/releases/download/v0.2.4/LayerAnarchy-v0.2.4-forever.zip"
+  },
   "lueur": {
     "version": "v2.0.0",
     "source": "https://edge.forgecdn.net/files/9661/950/Lueur-2.0.0.zip"

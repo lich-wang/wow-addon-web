@@ -22,6 +22,7 @@ import {
   FolderOpen,
   Zap,
   HelpCircle,
+  Layers,
 } from 'lucide-react';
 import { GithubIcon } from './icons/GithubIcon';
 import {
@@ -57,6 +58,7 @@ const iconMap: Record<string, React.ReactNode> = {
   Wrench: <Wrench className="w-5 h-5" />,
   Cpu: <Cpu className="w-5 h-5" />,
   Coins: <Coins className="w-5 h-5" />,
+  Layers: <Layers className="w-5 h-5" />,
 };
 
 export const AddonMarket: React.FC<AddonMarketProps> = ({
