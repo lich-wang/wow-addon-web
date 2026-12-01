@@ -4,12 +4,12 @@
     "source": "https://edge.forgecdn.net/files/9848/799/Bagnon-12.1.14.zip"
   },
   "blackthornes-tradeskills": {
-    "version": "v1.54.2",
-    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.54.2/Blackthornes_TS-v1.54.2-forever.zip"
+    "version": "v1.55.0",
+    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.55.0/Blackthornes_TS-v1.55.0-forever.zip"
   },
   "dungeonsforever": {
-    "version": "v2.2.4",
-    "source": "https://edge.forgecdn.net/files/9927/301/DungeonsForever2.2.4.zip"
+    "version": "v2.2.8",
+    "source": "https://edge.forgecdn.net/files/9939/239/DungeonsForever2.2.8.zip"
   },
   "fogger": {
     "version": "v3.3.1",
@@ -44,8 +44,8 @@
     "source": "https://github.com/Goblin-Engineering-Company/SBF/releases/download/2026.11.19.3/SBF-2026.11.19.3.zip"
   },
   "spellactivationoverlay": {
-    "version": "v3.1.1",
-    "source": "https://github.com/ennvina/spellactivationoverlay/releases/download/v3.1.1/SpellActivationOverlay-3.1.1-universal.zip"
+    "version": "v3.1.2",
+    "source": "https://github.com/ennvina/spellactivationoverlay/releases/download/v3.1.2/SpellActivationOverlay-3.1.2-universal.zip"
   },
   "wowf": {
     "version": "v1.2.68 + DB v2026.11.20",
