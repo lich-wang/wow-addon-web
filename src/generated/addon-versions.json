@@ -1,15 +1,15 @@
 {
   "bagnon": {
-    "version": "v12.1.14",
-    "source": "https://edge.forgecdn.net/files/9848/799/Bagnon-12.1.14.zip"
+    "version": "v12.1.15",
+    "source": "https://edge.forgecdn.net/files/9979/278/Bagnon-12.1.15.zip"
   },
   "blackthornes-tradeskills": {
-    "version": "v1.56.1",
-    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.56.1/Blackthornes_TS-v1.56.1-forever.zip"
+    "version": "v1.57.3",
+    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.57.3/Blackthornes_TS-v1.57.3-forever.zip"
   },
   "dungeonsforever": {
-    "version": "v2.2.9",
-    "source": "https://edge.forgecdn.net/files/9951/663/DungeonsForever2.2.9.zip"
+    "version": "v2.2.12",
+    "source": "https://edge.forgecdn.net/files/9983/692/DungeonsForever2.2.12.zip"
   },
   "fogger": {
     "version": "v3.3.1",
@@ -32,20 +32,20 @@
     "source": "https://edge.forgecdn.net/files/9661/950/Lueur-2.0.0.zip"
   },
   "openmap": {
-    "version": "v0.8.15",
+    "version": "v0.8.16",
     "source": "/addons/openmap/parts.json"
   },
   "questie-forever": {
-    "version": "v12.17.1 + DB v1.1.9",
-    "source": "https://edge.forgecdn.net/files/9964/391/Questie-v12.17.1.zip + https://github.com/Questie/QuestieDB/releases/download/v1.1.9/QuestieDB-1.1.9-Forever.zip"
+    "version": "v12.18.0 + DB v1.1.10",
+    "source": "https://edge.forgecdn.net/files/9980/54/Questie-v12.18.0.zip + https://github.com/Questie/QuestieDB/releases/download/v1.1.10/QuestieDB-1.1.10-Forever.zip"
   },
   "sbf": {
     "version": "2026.12.01.1",
     "source": "https://github.com/Goblin-Engineering-Company/SBF/releases/download/2026.12.01.1/SBF-2026.12.01.1.zip"
   },
   "spellactivationoverlay": {
-    "version": "v3.1.2",
-    "source": "https://github.com/ennvina/spellactivationoverlay/releases/download/v3.1.2/SpellActivationOverlay-3.1.2-universal.zip"
+    "version": "v3.1.3",
+    "source": "https://github.com/ennvina/spellactivationoverlay/releases/download/v3.1.3/SpellActivationOverlay-3.1.3-universal.zip"
   },
   "wowf": {
     "version": "v1.2.68 + DB v2026.11.20",
