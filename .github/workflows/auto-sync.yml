@@ -2,8 +2,8 @@ name: Auto Sync Upstream & Release Addons
 
 on:
   schedule:
-    # 每天 00:00 和 12:00 UTC (北京时间 08:00 和 20:00) 自动检查上游
-    - cron: '0 0,12 * * *'
+    # 每 2 小时在冷门奇数小时第 37 分自动检查上游（UTC 与北京时间均为奇数小时 :37），避开整点高峰排队
+    - cron: '37 1-23/2 * * *'
   workflow_dispatch:
 
 permissions:
