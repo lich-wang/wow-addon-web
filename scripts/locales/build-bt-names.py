@@ -377,17 +377,34 @@ def blackthornes_names():
     return names, zones
 
 
+def fail(message):
+    """打印原因并以非零状态退出，绝不覆盖已有的名字表。"""
+    print('error: ' + message, file=sys.stderr)
+    sys.exit(1)
+
+
 def main():
+    # 采集源必须先到位：缺了上游包或插件目录时，采集结果会是空表。
+    # 这时宁可失败退出，也不能用空表覆盖掉仓库里已有的好数据。
+    if not os.path.isdir(BT_DIR):
+        fail('Blackthornes 未解包：缺少 %s（先运行 scripts/fetch-addons.js --only=blackthornes）' % BT_DIR)
+
     npc_source = questie_npc_names()
+    if not npc_source:
+        fail('QuestieDB NPC 名称为空：缺少或无法解析 %s' % QUESTIE_DB)
     zone_source = questie_zone_names()
+    if not zone_source:
+        fail('Questie 地区名称为空：缺少或无法解析 %s' % QUESTIE_CORE)
     place_source = dungeons_place_names()
     place_source.update(CURATED_PLACES)
 
     names, zones = blackthornes_names()
     if not names:
-        print('warning: Blackthornes data not extracted under .cache/bt_src; writing every known name')
+        fail('没有从 %s 采集到任何 NPC 名，拒绝写出空名字表' % BT_DIR)
 
     npc = {name: npc_source[name] for name in sorted(names) if name in npc_source}
+    if not npc:
+        fail('Blackthornes 的 NPC 名一个都没对上中文来源，拒绝写出空表')
 
     place = {}
     for name in sorted(names | zones):
@@ -406,9 +423,12 @@ def main():
     if missing_place:
         print('untranslated place (%d): %s' % (len(missing_place), json.dumps(missing_place, ensure_ascii=False)))
 
-    with open(OUT, 'w', encoding='utf-8') as fh:
-        json.dump({'npc': npc, 'place': place}, fh, ensure_ascii=False, indent=1)
-        fh.write('\n')
+    # 先写临时文件再替换，写到一半出错也不会留下半截名字表。
+    payload = json.dumps({'npc': npc, 'place': place}, ensure_ascii=False, indent=1) + '\n'
+    tmp = OUT + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as fh:
+        fh.write(payload)
+    os.replace(tmp, OUT)
     print('wrote', OUT)
 
 
