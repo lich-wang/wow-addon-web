@@ -13,6 +13,13 @@ import { patchForeverMouseTooltip } from './locales/tooltip.js';
 import { patchFogger } from './locales/fogger.js';
 import { patchLayerAnarchy } from './locales/layerAnarchy.js';
 import {
+  applyTextPatches,
+  btDisplayPatches,
+  installNamesModule,
+  loadBtNames,
+  renderNameLines,
+} from './locales/blackthornes-names.js';
+import {
   buildWoWFAddon,
   hasValidZoneQuestsBuffer,
   isValidZoneQuestsData,
@@ -376,6 +383,37 @@ async function processBlackthornes() {
     }
   }
   zip.file('Blackthornes_TS/Locale/zhCN.lua', zh);
+
+  // The addon's trainer, vendor and zone names live in English data tables, so
+  // they never reach the L table above. Add them as plain L["English"] entries
+  // and wrap the places that print a name (see locales/blackthornes-names.js).
+  const btNames = loadBtNames();
+  const nameLines = renderNameLines(btNames);
+  if (nameLines) {
+    const existing = new Set();
+    const entryRe = /^L\["((?:[^"\\]|\\.)*)"\]/gm;
+    let entry;
+    while ((entry = entryRe.exec(zh)) !== null) {
+      existing.add(entry[1].replace(/\\(.)/g, '$1'));
+    }
+    const missing = nameLines
+      .split('\n')
+      .filter((line) => {
+        const key = /^L\["((?:[^"\\]|\\.)*)"\]/.exec(line);
+        return key && !existing.has(key[1].replace(/\\(.)/g, '$1'));
+      });
+    if (missing.length > 0) {
+      zh = `${zh.trimEnd()}\n\n-- 训练师 / 商人 / 飞行管理员 / 地区名（脚本生成，见 scripts/locales/build-bt-names.py）\n${missing.join('\n')}\n`;
+      zip.file('Blackthornes_TS/Locale/zhCN.lua', zh);
+    }
+    console.log(
+      `[BT] 名字对照：${Object.keys(btNames.npc).length} 个 NPC、${Object.keys(btNames.place).length} 个地点，写入 ${missing.length} 条`
+    );
+  } else {
+    console.warn('[Warn] Blackthornes zhCN: 缺少 scripts/locales/bt_names.json，名字保持英文');
+  }
+  await installNamesModule(zip);
+  await applyTextPatches(zip, btDisplayPatches());
 
   // Localize enchanting material names in Logic/Disenchant.lua
   const deFile = zip.file('Blackthornes_TS/Logic/Disenchant.lua');
