@@ -101,6 +101,38 @@ function Names.GetOr(name, fallback)
     if type(text) == "string" and text ~= "" then return text end
     return name
 end
+
+--- 箭头标题那样的复合串："名字 (备注)"。整串查不到时，只翻名字那一段，
+--- 括号里的备注（配方名等）原样保留。
+--- 注意：L 表的元表会把查不到的键原样返回，所以「查到了」= 返回值不等于键。
+function Names.GetTitle(title)
+    if type(title) ~= "string" or title == "" then return title end
+    local whole = L[title]
+    if type(whole) == "string" and whole ~= "" and whole ~= title then return whole end
+    local head, rest = title:match("^(.-)%s*(%(.*)$")
+    if head and head ~= "" then
+        local zh = L[head]
+        if type(zh) == "string" and zh ~= "" and zh ~= head then return zh .. " " .. rest end
+    end
+    return title
+end
+
+--- 把一个地点表翻成客户端语言，返回缓存副本：绝不改调用方传进来的那张表
+--- （箭头的地点存在角色存档里，改它等于把中文写进 WTF）。
+--- 同一个原表反复问要拿到同一个副本，调用方按表身份做比较时才不会每次都变。
+local translated = setmetatable({}, { __mode = "k" })
+
+function Names.Place(place)
+    if type(place) ~= "table" then return place end
+    local cached = translated[place]
+    if cached then return cached end
+    local copy = {}
+    for key, value in pairs(place) do copy[key] = value end
+    copy.name = Names.GetTitle(place.name)
+    copy.zone = Names.Get(place.zone)
+    translated[place] = copy
+    return copy
+end
 `;
 
 /**
@@ -320,6 +352,23 @@ end`,
         kind = place.kind, name = ns.Names.Get(place.name), zone = ns.Names.Get(place.zone),
         x = place.x, y = place.y, price = place.price, mapID = place.mapID,
     }`,
+    },
+    {
+      label: 'WayArrow:Place',
+      file: 'Logic/WayArrow.lua',
+      from: `function WayArrow:Place()
+    local place = ns.charDb and ns.charDb.wayArrowPlace
+    if type(place) ~= "table" or not (Number(place.map) and Number(place.x) and Number(place.y)) then return nil end
+    return place
+end`,
+      to: `function WayArrow:Place()
+    local place = ns.charDb and ns.charDb.wayArrowPlace
+    if type(place) ~= "table" or not (Number(place.map) and Number(place.x) and Number(place.y)) then return nil end
+    -- 箭头标题上的名字是「点指路那一刻」存进角色存档的：老存档里是英文，
+    -- 只有显示时查一次名字表，旧存档才会跟着变中文。
+    -- 用 Names.Place 拿副本，绝不改动存档里的那张表（否则中文会被写进 WTF）。
+    return ns.Names.Place(place)
+end`,
     },
     // --- the "way there" words: flight masters, docks, towns, zones ---
     {

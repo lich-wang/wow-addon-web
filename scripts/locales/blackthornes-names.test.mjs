@@ -1,5 +1,8 @@
-// Blackthornes zhCN 名字补丁的单元测试
+// Blackthornes zhCN 名字补丁：GetTitle / Place 的行为测试
 // 运行：node --test scripts/locales/blackthornes-names.test.mjs
+//
+// 这两组用例来自实际存档里的数据：箭头标题存的是 "名字 (配方名)" 复合串，
+// 而且名字里可能带物品链接，不能被模式匹配截断。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import JSZip from 'jszip';
@@ -77,4 +80,12 @@ test('显示点补丁本身自洽（from/to 不同、路径都在 Blackthornes_T
     assert.ok(!labels.has(patch.label), `补丁标签重复：${patch.label}`);
     labels.add(patch.label);
   }
+});
+
+test('箭头标题的存档值必须在读取时翻译（旧存档也要变中文）', () => {
+  const patch = btDisplayPatches().find((p) => p.label === 'WayArrow:Place');
+  assert.ok(patch, '缺少 WayArrow:Place 补丁');
+  // 必须走 Names.Place（返回副本），不能直接改存档里那张表
+  assert.match(patch.to, /ns\.Names\.Place\(place\)/);
+  assert.doesNotMatch(patch.to, /place\.name\s*=\s*ns\.Names/, '不能原地改写存档里的表');
 });
