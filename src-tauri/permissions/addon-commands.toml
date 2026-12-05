@@ -7,5 +7,6 @@ commands.allow = [
   "scan_addons",
   "delete_addon",
   "install_zip",
+  "install_zip_raw",
   "open_folder"
 ]

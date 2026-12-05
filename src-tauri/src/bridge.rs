@@ -25,6 +25,31 @@ pub const MAX_INSTALL_BODY_BYTES: usize = 256 * 1024 * 1024;
 /// 所以这里只保证解压阶段的互斥；锁在 spawn_blocking 内获取，用普通 std 互斥量即可。
 static INSTALL_LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
 
+pub fn extract_zip_bytes(target_dir: &Path, zip_bytes: &[u8]) -> Result<usize, (StatusCode, String)> {
+    let install_lock = INSTALL_LOCK.get_or_init(|| std::sync::Mutex::new(()));
+    let _install_guard = install_lock
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    let cursor = Cursor::new(zip_bytes);
+    let mut zip = zip::ZipArchive::new(cursor)
+        .map_err(|e| (StatusCode::BAD_REQUEST, format!("Invalid ZIP archive: {}", e)))?;
+
+    for i in 0..zip.len() {
+        let file = zip
+            .by_index(i)
+            .map_err(|e| (StatusCode::BAD_REQUEST, format!("Failed to read zip entry: {}", e)))?;
+        if file.enclosed_name().is_none() {
+            return Err((StatusCode::BAD_REQUEST, "Zip contains unsafe relative paths".to_string()));
+        }
+    }
+
+    let file_count = zip.len();
+    zip.extract(target_dir)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("Extract error: {}", e)))?;
+    Ok(file_count)
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct WowInstallation {
@@ -503,28 +528,8 @@ pub fn start_bridge_server() {
 
                         // 解压是同步阻塞操作：放进 spawn_blocking，避免长时间占住 Tokio 工作线程；
                         // 安装锁也在阻塞任务内获取，保证同一目录不会被两个请求同时解压
-                        let extract_result = tokio::task::spawn_blocking(move || -> Result<usize, (StatusCode, String)> {
-                            let install_lock = INSTALL_LOCK.get_or_init(|| std::sync::Mutex::new(()));
-                            let _install_guard = install_lock
-                                .lock()
-                                .unwrap_or_else(|poisoned| poisoned.into_inner());
-
-                            let cursor = Cursor::new(body);
-                            let mut zip = zip::ZipArchive::new(cursor)
-                                .map_err(|e| (StatusCode::BAD_REQUEST, format!("Invalid ZIP archive: {}", e)))?;
-
-                            for i in 0..zip.len() {
-                                let file = zip.by_index(i)
-                                    .map_err(|e| (StatusCode::BAD_REQUEST, format!("Failed to read zip entry: {}", e)))?;
-                                if file.enclosed_name().is_none() {
-                                    return Err((StatusCode::BAD_REQUEST, "Zip contains unsafe relative paths".to_string()));
-                                }
-                            }
-
-                            let file_count = zip.len();
-                            zip.extract(&target_dir)
-                                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("Extract error: {}", e)))?;
-                            Ok(file_count)
+                        let extract_result = tokio::task::spawn_blocking(move || {
+                            extract_zip_bytes(&target_dir, &body)
                         })
                         .await;
 
@@ -552,16 +557,17 @@ pub fn start_bridge_server() {
                         // OpenMap Forever 压缩包已 198 MB（208,253,793 B），200 MiB 上限只剩 1.4 MB 余量，
                         // 抬高到 256 MiB 留出增长空间；请求体是先整块缓冲的，这个值即单请求内存上限。
                         .layer(DefaultBodyLimit::max(MAX_INSTALL_BODY_BYTES))
+                        .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
+                            HeaderName::from_static("access-control-allow-private-network"),
+                            HeaderValue::from_static("true"),
+                        ))
                         .layer(
                             CorsLayer::new()
                                 .allow_origin(Any)
                                 .allow_methods(Any)
-                                .allow_headers(Any),
-                        )
-                        .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
-                            HeaderName::from_static("access-control-allow-private-network"),
-                            HeaderValue::from_static("true"),
-                        )),
+                                .allow_headers(Any)
+                                .allow_private_network(true),
+                        ),
                 );
 
             match tokio::net::TcpListener::bind(format!("127.0.0.1:{}", PORT)).await {

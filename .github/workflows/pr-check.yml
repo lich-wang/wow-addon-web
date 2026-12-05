@@ -204,3 +204,7 @@ jobs:
       - name: Run ZIP splitter tests
         run: npm run test:zip
 
+      # 保障：桌面端在本地 bridge 不可达/被拦截时自动分批回退 Tauri IPC，新版直走 Raw IPC
+      - name: Run agent install tests
+        run: npm run test:agent
+

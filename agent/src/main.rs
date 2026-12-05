@@ -579,16 +579,17 @@ async fn main() {
                 // 原来的 200 MiB 上限只剩 1.4 MB 余量，抬高到 256 MiB 留出增长空间；
                 // 注意请求体是先整块缓冲再交给处理函数的，所以这个值同时也是单请求的内存上限。
                 .layer(DefaultBodyLimit::max(MAX_INSTALL_BODY_BYTES))
+                .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
+                    HeaderName::from_static("access-control-allow-private-network"),
+                    HeaderValue::from_static("true"),
+                ))
                 .layer(
                     CorsLayer::new()
                         .allow_origin(Any)
                         .allow_methods(Any)
-                        .allow_headers(Any),
-                )
-                .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
-                    HeaderName::from_static("access-control-allow-private-network"),
-                    HeaderValue::from_static("true"),
-                )),
+                        .allow_headers(Any)
+                        .allow_private_network(true),
+                ),
         );
 
     let listener = tokio::net::TcpListener::bind(format!("127.0.0.1:{}", PORT))
