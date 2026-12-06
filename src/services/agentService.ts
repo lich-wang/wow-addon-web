@@ -515,6 +515,13 @@ async function probeTauriRawIpcSupport(): Promise<boolean> {
   }
 }
 
+function createInstallBatchId(): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID();
+  }
+  return `batch-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
 async function invokeTauriRawInstallZip(
   addonsPath: string,
   batchBytes: Uint8Array
@@ -530,6 +537,7 @@ async function invokeTauriRawInstallZip(
       {
         headers: {
           'x-addons-path-encoded': encodeURIComponent(addonsPath),
+          'x-install-batch-id': createInstallBatchId(),
         },
       }
     );

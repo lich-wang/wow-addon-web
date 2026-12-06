@@ -25,12 +25,30 @@ pub const MAX_INSTALL_BODY_BYTES: usize = 256 * 1024 * 1024;
 /// 留下「半个旧版 + 半个新版」的混合目录。请求体仍会先各自缓冲，
 /// 所以这里只保证解压阶段的互斥；锁在 spawn_blocking 内获取，用普通 std 互斥量即可。
 static INSTALL_LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+static COMPLETED_BATCHES: std::sync::OnceLock<std::sync::Mutex<std::collections::VecDeque<(String, usize)>>> =
+    std::sync::OnceLock::new();
+const MAX_COMPLETED_BATCHES: usize = 256;
 
-pub fn extract_zip_bytes(target_dir: &Path, zip_bytes: &[u8]) -> Result<usize, (StatusCode, String)> {
+pub fn extract_zip_bytes_dedup(
+    target_dir: &Path,
+    zip_bytes: &[u8],
+    batch_id: Option<&str>,
+) -> Result<usize, (StatusCode, String)> {
     let install_lock = INSTALL_LOCK.get_or_init(|| std::sync::Mutex::new(()));
     let _install_guard = install_lock
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    let normalized_id = batch_id.map(str::trim).filter(|s| !s.is_empty());
+    if let Some(id) = normalized_id {
+        let completed = COMPLETED_BATCHES.get_or_init(|| std::sync::Mutex::new(std::collections::VecDeque::new()));
+        let guard = completed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((_, cached_count)) = guard.iter().find(|(seen_id, _)| seen_id == id) {
+            return Ok(*cached_count);
+        }
+    }
 
     let cursor = Cursor::new(zip_bytes);
     let mut zip = zip::ZipArchive::new(cursor)
@@ -48,7 +66,23 @@ pub fn extract_zip_bytes(target_dir: &Path, zip_bytes: &[u8]) -> Result<usize, (
     let file_count = zip.len();
     zip.extract(target_dir)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("Extract error: {}", e)))?;
+
+    if let Some(id) = normalized_id {
+        let completed = COMPLETED_BATCHES.get_or_init(|| std::sync::Mutex::new(std::collections::VecDeque::new()));
+        let mut guard = completed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if guard.len() >= MAX_COMPLETED_BATCHES {
+            guard.pop_front();
+        }
+        guard.push_back((id.to_string(), file_count));
+    }
+
     Ok(file_count)
+}
+
+pub fn extract_zip_bytes(target_dir: &Path, zip_bytes: &[u8]) -> Result<usize, (StatusCode, String)> {
+    extract_zip_bytes_dedup(target_dir, zip_bytes, None)
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -770,6 +804,33 @@ mod tests {
         }
         let err = extract_zip_bytes(&dir, &evil_buf).unwrap_err();
         assert_eq!(err.0, StatusCode::BAD_REQUEST);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extract_zip_bytes_dedup_skips_duplicate_batch_resend() {
+        let dir = make_temp_dir("dedup");
+        let mut buf = Vec::new();
+        {
+            let mut writer = zip::ZipWriter::new(Cursor::new(&mut buf));
+            writer.start_file("OpenMap/OpenMap.toc", SimpleFileOptions::default()).unwrap();
+            writer.write_all(b"v1").unwrap();
+            writer.finish().unwrap();
+        }
+        let toc_path = dir.join("OpenMap").join("OpenMap.toc");
+
+        assert_eq!(extract_zip_bytes_dedup(&dir, &buf, Some("batch-dup-1")).unwrap(), 1);
+        assert_eq!(fs::read_to_string(&toc_path).unwrap(), "v1");
+
+        // 模拟写入后响应读取失败导致 Tauri 通过 postMessage 重发同一批次
+        fs::write(&toc_path, "sentinel").unwrap();
+        assert_eq!(extract_zip_bytes_dedup(&dir, &buf, Some("batch-dup-1")).unwrap(), 1);
+        assert_eq!(fs::read_to_string(&toc_path).unwrap(), "sentinel");
+
+        // 不同批次 ID 仍正常解压覆盖
+        assert_eq!(extract_zip_bytes_dedup(&dir, &buf, Some("batch-dup-2")).unwrap(), 1);
+        assert_eq!(fs::read_to_string(&toc_path).unwrap(), "v1");
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

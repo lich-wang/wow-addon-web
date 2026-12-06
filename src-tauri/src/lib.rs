@@ -152,13 +152,22 @@ async fn install_zip_raw(request: tauri::ipc::Request<'_>) -> Result<Value, Stri
         return Err("目标目录不存在".to_string());
     }
 
+    let batch_id = request
+        .headers()
+        .get("x-install-batch-id")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
     let zip_bytes = extract_zip_bytes_from_body(request.body())?;
     drop(request);
 
-    let file_count = tokio::task::spawn_blocking(move || bridge::extract_zip_bytes(&target_dir, &zip_bytes))
-        .await
-        .map_err(|e| format!("解压任务执行失败: {}", e))?
-        .map_err(|(_, msg)| msg)?;
+    let file_count = tokio::task::spawn_blocking(move || {
+        bridge::extract_zip_bytes_dedup(&target_dir, &zip_bytes, batch_id.as_deref())
+    })
+    .await
+    .map_err(|e| format!("解压任务执行失败: {}", e))?
+    .map_err(|(_, msg)| msg)?;
 
     Ok(json!({ "success": true, "fileCount": file_count }))
 }

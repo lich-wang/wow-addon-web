@@ -273,6 +273,7 @@ test('新版桌面端 (supportsRawInstallZip) 探测确认支持 Raw IPC 后直�
   const chinesePath = 'C:\\Users\\玩家\\games\\网络游戏\\World of Warcraft\\_forever_\\Interface\\AddOns';
   const extracted = new Map();
   const batchEntryNamesLog = [];
+  const seenBatchIds = new Set();
   let fetchCalled = false;
   let rawCalls = 0;
 
@@ -297,6 +298,10 @@ test('新版桌面端 (supportsRawInstallZip) 探测确认支持 Raw IPC 后直�
           rawCalls++;
           assert.ok(args instanceof Uint8Array, 'Raw IPC 载荷应为 Uint8Array');
           assert.ok(options?.headers?.['x-addons-path-encoded']);
+          const batchId = options?.headers?.['x-install-batch-id'];
+          assert.equal(typeof batchId, 'string');
+          assert.ok(batchId.length > 0 && !seenBatchIds.has(batchId), '每批应携带唯一 x-install-batch-id');
+          seenBatchIds.add(batchId);
           const decodedPath = decodeURIComponent(options.headers['x-addons-path-encoded']);
           assert.equal(decodedPath, chinesePath);
           const count = await extractEntriesInto(args, extracted, batchEntryNamesLog);
