@@ -647,6 +647,84 @@ test('新版桌面端 Raw IPC 在规划生成唯一批次时发送重建后的�
   assert.ok(rawPayloads[1] <= 6000, `应按重建后大小校验 hardLimit 并成功发送，实际为 ${rawPayloads[1]} B`);
 });
 
+test('多批次安装遇后续批次含不安全路径（Zip Slip）时，旧版 JSON IPC 与新版 Raw IPC 均零调用并直接拒绝', async () => {
+  const z = new JSZip();
+  z.file('Addon/part0.bin', makeBytes(4500, 11), { compression: 'STORE' });
+  z.file('Addon/part1.bin', makeBytes(4500, 22), { compression: 'STORE' });
+  z.file('../escape.bin', makeBytes(3000, 33), { compression: 'STORE' });
+  z.file('Addon/Addon.toc', '## Version: 1.0\n', { compression: 'STORE' });
+  const evilZip = await z.generateAsync({ type: 'uint8array', compression: 'STORE' });
+
+  // 1) 旧版 JSON IPC (install_zip)
+  let jsonCalled = false;
+  globalThis.window = {
+    __TAURI_INTERNALS__: {
+      async invoke(cmd) {
+        if (cmd === 'ping') {
+          return {
+            status: 'ok',
+            version: '1.0.9',
+            maxBodyBytes: 256 * 1024 * 1024,
+            platform: 'windows',
+            installations: [],
+          };
+        }
+        if (cmd === 'install_zip') {
+          jsonCalled = true;
+          return { success: true, fileCount: 1 };
+        }
+        throw new Error(`unexpected cmd: ${cmd}`);
+      },
+    },
+  };
+
+  await assert.rejects(
+    () =>
+      agentInstallZip('C:\\Games\\WoW\\_forever_\\Interface\\AddOns', evilZip, {
+        maxBatchBytes: 6000,
+      }),
+    /不安全的相对路径/
+  );
+  assert.equal(jsonCalled, false, 'JSON IPC 不应在发现不安全路径后调用 install_zip');
+
+  // 2) 新版 Raw IPC (install_zip_raw)
+  resetAgentStateForTests();
+  let rawCalled = false;
+  globalThis.window = {
+    __TAURI_INTERNALS__: {
+      async invoke(cmd) {
+        if (cmd === 'ping') {
+          return {
+            status: 'ok',
+            version: '1.0.10',
+            maxBodyBytes: 256 * 1024 * 1024,
+            supportsRawInstallZip: true,
+            platform: 'windows',
+            installations: [],
+          };
+        }
+        if (cmd === 'probe_raw_ipc') {
+          return true;
+        }
+        if (cmd === 'install_zip_raw') {
+          rawCalled = true;
+          return { success: true, fileCount: 1 };
+        }
+        throw new Error(`unexpected cmd: ${cmd}`);
+      },
+    },
+  };
+
+  await assert.rejects(
+    () =>
+      agentInstallZip('C:\\Games\\WoW\\_forever_\\Interface\\AddOns', evilZip, {
+        maxBatchBytes: 6000,
+      }),
+    /不安全的相对路径/
+  );
+  assert.equal(rawCalled, false, 'Raw IPC 不应在发现不安全路径后调用 install_zip_raw');
+});
+
 test('纯浏览器环境连接本地助手时按批次上传且 .toc 置于末批', async () => {
   const { zipBytes, originalFiles } = await buildSampleAddonZip(8, 5000);
   const extracted = new Map();

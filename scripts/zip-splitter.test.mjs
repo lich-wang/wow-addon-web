@@ -318,3 +318,56 @@ test('planZipBatches 在后续条目存在加密标志位时直接抛错拒绝�
 
   assert.throws(() => planZipBatches(patchedZip, 1500, 10000), /加密条目/);
 });
+
+test('planZipBatches 预检不安全条目路径与不支持的压缩方式，且放行 Addon..backup 类合法目录', async () => {
+  for (const unsafeName of ['../escape.bin', '/abs/file.lua', 'C:drive.lua', 'Addon\\..\\escape.bin']) {
+    const z = new JSZip();
+    z.file('Addon/ok.lua', 'print(1)\n', { compression: 'STORE' });
+    z.file(unsafeName, makeBytes(500, 3), { compression: 'STORE' });
+    const bytes = await z.generateAsync({ type: 'uint8array', compression: 'STORE' });
+    assert.throws(() => planZipBatches(bytes, 400, 10000), /不安全的相对路径/, `应拒绝 ${unsafeName}`);
+  }
+
+  // 包含 NUL 字节的条目路径（从 CD 中将 a_b.lua 改写为 a\0b.lua）
+  {
+    const z = new JSZip();
+    z.file('a_b.lua', 'print(1)\n', { compression: 'STORE' });
+    const bytes = new Uint8Array(await z.generateAsync({ type: 'uint8array', compression: 'STORE' }));
+    const view = new DataView(bytes.buffer);
+    const eocdPos = bytes.byteLength - 22;
+    const cdOffset = view.getUint32(eocdPos + 16, true);
+    const nameLen = view.getUint16(cdOffset + 28, true);
+    let patched = false;
+    for (let j = 0; j < nameLen; j++) {
+      if (bytes[cdOffset + 46 + j] === '_'.charCodeAt(0)) {
+        bytes[cdOffset + 46 + j] = 0x00;
+        patched = true;
+        break;
+      }
+    }
+    assert.equal(patched, true);
+    assert.throws(() => planZipBatches(bytes, 400, 10000), /不安全的相对路径/);
+  }
+
+  // 合法的 Addon..backup/file.lua 不应被误拦截
+  {
+    const z = new JSZip();
+    z.file('Addon..backup/file.lua', 'print(2)\n', { compression: 'STORE' });
+    z.file('Addon..backup/Addon.toc', '## Version: 1.0\n', { compression: 'STORE' });
+    const bytes = await z.generateAsync({ type: 'uint8array', compression: 'STORE' });
+    const plan = planZipBatches(bytes, 4000, 10000);
+    assert.ok(plan && plan.batches.length === 1);
+  }
+
+  // 不支持的压缩方式（例如 CD method = 12 bzip2）应在发送前拒绝
+  {
+    const z = new JSZip();
+    z.file('Addon/a.lua', 'print(3)\n', { compression: 'STORE' });
+    const bytes = new Uint8Array(await z.generateAsync({ type: 'uint8array', compression: 'STORE' }));
+    const view = new DataView(bytes.buffer);
+    const eocdPos = bytes.byteLength - 22;
+    const cdOffset = view.getUint32(eocdPos + 16, true);
+    view.setUint16(cdOffset + 10, 12, true);
+    assert.throws(() => planZipBatches(bytes, 400, 10000), /不支持的压缩方式/);
+  }
+});

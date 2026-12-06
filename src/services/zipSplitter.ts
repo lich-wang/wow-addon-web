@@ -27,6 +27,18 @@ const LFH_FIXED_SIZE = 30;
 const DATA_DESCRIPTOR_FLAG = 0x08;
 const ENCRYPTED_FLAGS_MASK = 0x0001 | 0x0040;
 const AES_COMPRESSION_METHOD = 99;
+const SUPPORTED_COMPRESSION_METHODS = new Set([0, 8]); // STORE & DEFLATE
+
+function isSafeZipEntryPath(fileName: string): boolean {
+  if (!fileName || fileName.includes('\0')) return false;
+  if (fileName.startsWith('/') || fileName.startsWith('\\')) return false;
+  if (/^[A-Za-z]:/.test(fileName)) return false;
+  const segments = fileName.split(/[\\/]/);
+  for (const seg of segments) {
+    if (seg === '..') return false;
+  }
+  return true;
+}
 
 export interface ZipEntrySlice {
   fileName: string;
@@ -121,6 +133,8 @@ export function planZipBatches(
   const regularEntries: ZipEntrySlice[] = [];
   const tocEntries: ZipEntrySlice[] = [];
   let firstEncryptedFileName: string | null = null;
+  let firstUnsupportedMethod: { fileName: string; method: number } | null = null;
+  let firstUnsafePath: string | null = null;
 
   let cursor = cdOffset;
   for (let i = 0; i < totalEntries; i++) {
@@ -172,6 +186,17 @@ export function planZipBatches(
     ) {
       firstEncryptedFileName = fileName;
     }
+    if (
+      firstUnsupportedMethod === null &&
+      (!SUPPORTED_COMPRESSION_METHODS.has(cdMethod) ||
+        !SUPPORTED_COMPRESSION_METHODS.has(lfhMethod) ||
+        cdMethod !== lfhMethod)
+    ) {
+      firstUnsupportedMethod = { fileName, method: cdMethod };
+    }
+    if (firstUnsafePath === null && !isSafeZipEntryPath(fileName)) {
+      firstUnsafePath = fileName;
+    }
 
     const slice: ZipEntrySlice = {
       fileName,
@@ -201,6 +226,16 @@ export function planZipBatches(
   if (firstEncryptedFileName !== null) {
     throw new Error(
       `安装包包含加密条目 "${firstEncryptedFileName}"，不支持安装需要密码的 ZIP 压缩包。`
+    );
+  }
+  if (firstUnsupportedMethod !== null) {
+    throw new Error(
+      `安装包条目 "${firstUnsupportedMethod.fileName}" 使用了不支持的压缩方式 (${firstUnsupportedMethod.method})，无法安装。`
+    );
+  }
+  if (firstUnsafePath !== null) {
+    throw new Error(
+      `安装包包含不安全的相对路径 "${firstUnsafePath}"，已中止安装。`
     );
   }
 
