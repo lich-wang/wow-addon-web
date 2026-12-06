@@ -255,6 +255,7 @@ test('旧版 JSON IPC 遇到大于单批上限但小于硬上限的单文件时�
     assert.deepEqual(bigBatch.names, ['Big/big_entry.bin']);
     assert.ok(warnings.some((w) => w.includes('Big/big_entry.bin')));
 
+    const invokedCountBeforeReject = invokedBatches.length;
     await assert.rejects(
       () =>
         agentInstallZip('C:\\Games\\WoW\\_forever_\\Interface\\AddOns', fullZip, {
@@ -262,6 +263,11 @@ test('旧版 JSON IPC 遇到大于单批上限但小于硬上限的单文件时�
           maxSingleRequestBytes: 10000,
         }),
       /Big\/big_entry\.bin.*单次请求上限/
+    );
+    assert.equal(
+      invokedBatches.length,
+      invokedCountBeforeReject,
+      '超过单次请求硬上限时不应发送任何新批次'
     );
   } finally {
     console.warn = origWarn;
@@ -744,14 +750,18 @@ function crc32Bytes(bytes) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-function buildUnicodePathTlv(rawNameBytes, unicodePath, { version = 1, corruptCrc = false } = {}) {
-  const unicodeBytes = new TextEncoder().encode(unicodePath);
+function buildUnicodePathTlv(
+  rawBytes,
+  unicodeText,
+  { headerId = 0x7075, version = 1, corruptCrc = false } = {}
+) {
+  const unicodeBytes = new TextEncoder().encode(unicodeText);
   const tlv = new Uint8Array(9 + unicodeBytes.byteLength);
   const tlvView = new DataView(tlv.buffer);
-  tlvView.setUint16(0, 0x7075, true);
+  tlvView.setUint16(0, headerId, true);
   tlvView.setUint16(2, 5 + unicodeBytes.byteLength, true);
   tlv[4] = version;
-  const crc = crc32Bytes(rawNameBytes) ^ (corruptCrc ? 1 : 0);
+  const crc = crc32Bytes(rawBytes) ^ (corruptCrc ? 1 : 0);
   tlvView.setUint32(5, crc >>> 0, true);
   tlv.set(unicodeBytes, 9);
   return tlv;
@@ -773,8 +783,12 @@ function injectCdUnicodePaths(rawZipBytes, targetEntryName, specs) {
     const commentLen = view.getUint16(cursor + 32, true);
     const entrySize = 46 + nameLen + extraLen + commentLen;
     const nameBytes = rawZipBytes.subarray(cursor + 46, cursor + 46 + nameLen);
+    const commentBytes = rawZipBytes.subarray(cursor + 46 + nameLen + extraLen, cursor + entrySize);
     if (decoder.decode(nameBytes) === targetEntryName) {
-      const tlvs = specs.map((spec) => buildUnicodePathTlv(nameBytes, spec.unicodePath, spec));
+      const tlvs = specs.map((spec) => {
+        const crcInput = spec.headerId === 0x6375 ? commentBytes : nameBytes;
+        return buildUnicodePathTlv(crcInput, spec.unicodePath, spec);
+      });
       const addedLen = tlvs.reduce((s, t) => s + t.byteLength, 0);
       const newEntry = new Uint8Array(entrySize + addedLen);
       newEntry.set(rawZipBytes.subarray(cursor, cursor + 46 + nameLen + extraLen), 0);
@@ -837,6 +851,11 @@ test('后续批次原始名合法但 Info-ZIP 0x7075 扩展字段异常或含逃
       label: 'CRC 不匹配的 0x7075',
       specs: [{ unicodePath: '../escape.bin', corruptCrc: true }],
       pattern: /0x7075.*CRC/,
+    },
+    {
+      label: 'CRC 不匹配的 0x6375',
+      specs: [{ headerId: 0x6375, unicodePath: '中文备注', corruptCrc: true }],
+      pattern: /0x6375.*CRC/,
     },
   ];
 

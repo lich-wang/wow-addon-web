@@ -28,6 +28,7 @@ const DATA_DESCRIPTOR_FLAG = 0x08;
 const ENCRYPTED_FLAGS_MASK = 0x0001 | 0x0040;
 const AES_COMPRESSION_METHOD = 99;
 const UNICODE_PATH_EXTRA_ID = 0x7075;
+const UNICODE_COMMENT_EXTRA_ID = 0x6375;
 const SUPPORTED_COMPRESSION_METHODS = new Set([0, 8]); // STORE & DEFLATE
 
 const CRC32_TABLE = (() => {
@@ -56,59 +57,66 @@ interface UnicodePathInspection {
   invalidReason: string | null;
 }
 
-function inspectUnicodePathExtraFields(
+function inspectUnicodeExtraFields(
   extraBytes: Uint8Array,
   rawNameBytes: Uint8Array,
+  rawCommentBytes: Uint8Array | null,
   strictUtf8Decoder: TextDecoder
 ): UnicodePathInspection {
   let effectiveName: string | null = null;
   const allNames: string[] = [];
   let invalidReason: string | null = null;
+  const recordInvalid = (reason: string) => {
+    if (invalidReason === null) {
+      invalidReason = reason;
+    }
+  };
 
   const view = new DataView(extraBytes.buffer, extraBytes.byteOffset, extraBytes.byteLength);
   let offset = 0;
-  let unicodeFieldCount = 0;
+  let pathFieldCount = 0;
+  let commentFieldCount = 0;
   while (offset + 4 <= extraBytes.byteLength) {
     const headerId = view.getUint16(offset, true);
     const dataSize = view.getUint16(offset + 2, true);
+    const isPath = headerId === UNICODE_PATH_EXTRA_ID;
+    const isComment = headerId === UNICODE_COMMENT_EXTRA_ID && rawCommentBytes !== null;
+    const fieldLabel = isPath
+      ? 'Info-ZIP Unicode Path (0x7075)'
+      : 'Info-ZIP Unicode Comment (0x6375)';
+
     if (offset + 4 + dataSize > extraBytes.byteLength) {
-      if (headerId === UNICODE_PATH_EXTRA_ID && invalidReason === null) {
-        invalidReason = 'Info-ZIP Unicode Path (0x7075) 扩展字段被截断';
+      if (isPath || isComment) {
+        recordInvalid(`${fieldLabel} 扩展字段被截断`);
       }
       break;
     }
-    if (headerId === UNICODE_PATH_EXTRA_ID) {
-      unicodeFieldCount += 1;
-      if (unicodeFieldCount > 1) {
-        if (invalidReason === null) {
-          invalidReason = 'Info-ZIP Unicode Path (0x7075) 扩展字段重复出现';
-        }
+
+    if (isPath || isComment) {
+      const seenCount = isPath ? ++pathFieldCount : ++commentFieldCount;
+      if (seenCount > 1) {
+        recordInvalid(`${fieldLabel} 扩展字段重复出现`);
       } else if (dataSize < 5) {
-        if (invalidReason === null) {
-          invalidReason = 'Info-ZIP Unicode Path (0x7075) 扩展字段长度异常';
-        }
+        recordInvalid(`${fieldLabel} 扩展字段长度异常`);
       } else {
         const version = extraBytes[offset + 4];
         const expectedCrc = view.getUint32(offset + 5, true);
+        const targetRawBytes = isPath ? rawNameBytes : rawCommentBytes!;
         if (version !== 1) {
-          if (invalidReason === null) {
-            invalidReason = `Info-ZIP Unicode Path (0x7075) 扩展字段版本不受支持 (${version})`;
-          }
-        } else if (expectedCrc !== computeCrc32(rawNameBytes)) {
-          if (invalidReason === null) {
-            invalidReason = 'Info-ZIP Unicode Path (0x7075) 扩展字段 CRC 校验失败';
-          }
+          recordInvalid(`${fieldLabel} 扩展字段版本不受支持 (${version})`);
+        } else if (expectedCrc !== computeCrc32(targetRawBytes)) {
+          recordInvalid(`${fieldLabel} 扩展字段 CRC 校验失败`);
         } else {
           try {
             const decoded = strictUtf8Decoder.decode(
               extraBytes.subarray(offset + 9, offset + 4 + dataSize)
             );
-            allNames.push(decoded);
-            effectiveName = decoded;
-          } catch {
-            if (invalidReason === null) {
-              invalidReason = 'Info-ZIP Unicode Path (0x7075) 扩展字段包含无效 UTF-8';
+            if (isPath) {
+              allNames.push(decoded);
+              effectiveName = decoded;
             }
+          } catch {
+            recordInvalid(`${fieldLabel} 扩展字段包含无效 UTF-8`);
           }
         }
       }
@@ -287,6 +295,10 @@ export function planZipBatches(
       cursor + CD_FIXED_SIZE + nameLen,
       cursor + CD_FIXED_SIZE + nameLen + extraLen
     );
+    const cdRawCommentBytes = zipBytes.subarray(
+      cursor + CD_FIXED_SIZE + nameLen + extraLen,
+      cursor + entryCdSize
+    );
     const lfhRawNameBytes = zipBytes.subarray(
       localHeaderOffset + LFH_FIXED_SIZE,
       localHeaderOffset + LFH_FIXED_SIZE + lfhNameLen
@@ -297,15 +309,17 @@ export function planZipBatches(
     );
 
     const rawFileName = decoder.decode(cdRawNameBytes);
-    const cdUnicode = inspectUnicodePathExtraFields(
+    const cdUnicode = inspectUnicodeExtraFields(
       cdExtraBytes,
       cdRawNameBytes,
+      cdRawCommentBytes,
       strictUtf8Decoder
     );
     const lfhRawName = decoder.decode(lfhRawNameBytes);
-    const lfhUnicode = inspectUnicodePathExtraFields(
+    const lfhUnicode = inspectUnicodeExtraFields(
       lfhExtraBytes,
       lfhRawNameBytes,
+      null,
       strictUtf8Decoder
     );
     const fileName = cdUnicode.effectiveName ?? rawFileName;

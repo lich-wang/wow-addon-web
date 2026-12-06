@@ -394,14 +394,18 @@ function crc32Bytes(bytes) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-function buildUnicodePathTlv(rawNameBytes, unicodePath, { version = 1, corruptCrc = false } = {}) {
-  const unicodeBytes = new TextEncoder().encode(unicodePath);
+function buildUnicodePathTlv(
+  rawBytes,
+  unicodeText,
+  { headerId = 0x7075, version = 1, corruptCrc = false } = {}
+) {
+  const unicodeBytes = new TextEncoder().encode(unicodeText);
   const tlv = new Uint8Array(9 + unicodeBytes.byteLength);
   const tlvView = new DataView(tlv.buffer);
-  tlvView.setUint16(0, 0x7075, true);
+  tlvView.setUint16(0, headerId, true);
   tlvView.setUint16(2, 5 + unicodeBytes.byteLength, true);
   tlv[4] = version;
-  const crc = crc32Bytes(rawNameBytes) ^ (corruptCrc ? 1 : 0);
+  const crc = crc32Bytes(rawBytes) ^ (corruptCrc ? 1 : 0);
   tlvView.setUint32(5, crc >>> 0, true);
   tlv.set(unicodeBytes, 9);
   return tlv;
@@ -425,8 +429,12 @@ function injectCdUnicodePaths(rawZipBytes, targetEntryName, specs) {
     const commentLen = view.getUint16(cursor + 32, true);
     const entrySize = 46 + nameLen + extraLen + commentLen;
     const nameBytes = rawZipBytes.subarray(cursor + 46, cursor + 46 + nameLen);
+    const commentBytes = rawZipBytes.subarray(cursor + 46 + nameLen + extraLen, cursor + entrySize);
     if (decoder.decode(nameBytes) === targetEntryName) {
-      const tlvs = specs.map((spec) => buildUnicodePathTlv(nameBytes, spec.unicodePath, spec));
+      const tlvs = specs.map((spec) => {
+        const crcInput = spec.headerId === 0x6375 ? commentBytes : nameBytes;
+        return buildUnicodePathTlv(crcInput, spec.unicodePath, spec);
+      });
       const addedLen = tlvs.reduce((s, t) => s + t.byteLength, 0);
       const newEntry = new Uint8Array(entrySize + addedLen);
       newEntry.set(rawZipBytes.subarray(cursor, cursor + 46 + nameLen + extraLen), 0);
@@ -526,4 +534,37 @@ test('planZipBatches 按规范化及 Windows 落盘名称识别 .toc（含末尾
     .map((e) => e.fileName)
     .sort();
   assert.deepEqual(finalNames, tocVariants);
+});
+
+test('planZipBatches 校验并放行合法 Info-ZIP Unicode Comment (0x6375)，拒绝 CRC 错误与重复字段', async () => {
+  const z = new JSZip();
+  z.file('Addon/ok.lua', 'print(1)\n', { compression: 'STORE', createFolders: false });
+  z.file('Addon/later.bin', makeBytes(2200, 19), { compression: 'STORE', createFolders: false });
+  z.file('Addon/Addon.toc', '## Version: 1.0\n', { compression: 'STORE', createFolders: false });
+  const baseBytes = await z.generateAsync({ type: 'uint8array', compression: 'STORE' });
+
+  // 1) 合法 0x6375（CRC 基于该条目 CD 原始注释字节即空数组计算）应正常通过并在 buildZipBatch 后可打开
+  const validCommentZip = injectCdUnicodePaths(baseBytes, 'Addon/later.bin', [
+    { headerId: 0x6375, unicodePath: '中文备注说明' },
+  ]);
+  const validPlan = planZipBatches(validCommentZip, 1500, 10000);
+  assert.ok(validPlan && validPlan.batches.length >= 2);
+  for (const batch of validPlan.batches) {
+    const rebuilt = buildZipBatch(validCommentZip, batch);
+    const loaded = await JSZip.loadAsync(rebuilt);
+    assert.ok(Object.keys(loaded.files).length >= 1);
+  }
+
+  // 2) CRC 不匹配的 0x6375 应在发送前拒绝
+  const badCrcCommentZip = injectCdUnicodePaths(baseBytes, 'Addon/later.bin', [
+    { headerId: 0x6375, unicodePath: '中文备注说明', corruptCrc: true },
+  ]);
+  assert.throws(() => planZipBatches(badCrcCommentZip, 1500, 10000), /0x6375.*CRC/);
+
+  // 3) 重复 0x6375 应在发送前拒绝
+  const dupCommentZip = injectCdUnicodePaths(baseBytes, 'Addon/later.bin', [
+    { headerId: 0x6375, unicodePath: '备注1' },
+    { headerId: 0x6375, unicodePath: '备注2' },
+  ]);
+  assert.throws(() => planZipBatches(dupCommentZip, 1500, 10000), /0x6375.*重复/);
 });
