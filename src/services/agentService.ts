@@ -506,6 +506,15 @@ async function invokeTauriJsonInstallZip(
   }
 }
 
+async function probeTauriRawIpcSupport(): Promise<boolean> {
+  try {
+    const supported = await invoke<boolean>('probe_raw_ipc', new Uint8Array([1]));
+    return supported === true;
+  } catch {
+    return false;
+  }
+}
+
 async function invokeTauriRawInstallZip(
   addonsPath: string,
   batchBytes: Uint8Array
@@ -577,12 +586,12 @@ async function installZipViaTauriJsonIpc(
     return totalFileCount;
   }
 
-  if (zipBytes.byteLength <= hardLimit) {
+  if (zipBytes.byteLength <= batchLimit) {
     return invokeTauriJsonInstallZip(addonsPath, zipBytes);
   }
 
   throw new Error(
-    '当前安装包无法拆分为旧版桌面端兼容小包（单批硬上限 32 MB），请升级至最新版桌面客户端后重试。'
+    `当前安装包无法按 ${(batchLimit / (1024 * 1024)).toFixed(1)} MB 上限拆分为旧版桌面端兼容小包，请升级至最新版桌面客户端后重试。`
   );
 }
 
@@ -714,7 +723,10 @@ export async function agentInstallZip(
 
       const zipBytes = await toUint8Array(zipData);
       if (lastAgentMeta?.supportsRawInstallZip === true) {
-        return installZipViaTauriRawIpc(addonsPath, zipBytes, options);
+        const rawTransportOk = await probeTauriRawIpcSupport();
+        if (rawTransportOk) {
+          return installZipViaTauriRawIpc(addonsPath, zipBytes, options);
+        }
       }
       return installZipViaTauriJsonIpc(addonsPath, zipBytes, options);
     }

@@ -236,12 +236,30 @@ export function planZipBatches(
   appendEntries(regularEntries, false);
   if (tocEntries.length > 0) {
     const tocTotalBytes = tocEntries.reduce((sum, entry) => sum + getEntryBatchBytes(entry), 0);
+    const tocBatchBytes = EOCD_MIN_SIZE + tocTotalBytes;
+    if (tocEntries.length > MAX_BATCH_ENTRIES) {
+      throw new Error(
+        `*.toc 文件数量（${tocEntries.length}）超过单批条目上限，无法合并在同一末批中原子更新，已中止安装。`
+      );
+    }
+    if (tocEntries.length > 1 && tocBatchBytes > effectiveMaxBatchBytes) {
+      const tocMb = (tocBatchBytes / (1024 * 1024)).toFixed(1);
+      const limitMb = (effectiveMaxBatchBytes / (1024 * 1024)).toFixed(1);
+      throw new Error(
+        `所有 .toc 文件总计约 ${tocMb} MB，超过单批上限（${limitMb} MB），无法合并在同一末批中原子更新，已中止安装以避免版本号部分写入。`
+      );
+    }
     const lastBatch = batches[batches.length - 1];
     const canShareLastBatch =
       lastBatch !== undefined &&
       lastBatch.estimatedBytes + tocTotalBytes <= effectiveMaxBatchBytes &&
       lastBatch.entries.length + tocEntries.length <= MAX_BATCH_ENTRIES;
-    appendEntries(tocEntries, canShareLastBatch);
+    if (canShareLastBatch) {
+      lastBatch.entries.push(...tocEntries);
+      lastBatch.estimatedBytes += tocTotalBytes;
+    } else {
+      batches.push({ entries: tocEntries, estimatedBytes: tocBatchBytes });
+    }
   }
 
   if (batches.length === 0) return null;

@@ -8,5 +8,6 @@ commands.allow = [
   "delete_addon",
   "install_zip",
   "install_zip_raw",
+  "probe_raw_ipc",
   "open_folder"
 ]

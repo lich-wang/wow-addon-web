@@ -268,7 +268,7 @@ test('旧版 JSON IPC 遇到大于单批上限但小于硬上限的单文件时�
   }
 });
 
-test('新版桌面端 (supportsRawInstallZip) 直接通过二进制 Raw IPC 安装中文路径且完全不走 24642 端口', async () => {
+test('新版桌面端 (supportsRawInstallZip) 探测确认支持 Raw IPC 后直接通过二进制 Raw IPC 安装中文路径且不走 24642 端口', async () => {
   const { zipBytes, originalFiles } = await buildSampleAddonZip(8, 5000);
   const chinesePath = 'C:\\Users\\玩家\\games\\网络游戏\\World of Warcraft\\_forever_\\Interface\\AddOns';
   const extracted = new Map();
@@ -288,6 +288,10 @@ test('新版桌面端 (supportsRawInstallZip) 直接通过二进制 Raw IPC 安�
             platform: 'windows',
             installations: [],
           };
+        }
+        if (cmd === 'probe_raw_ipc') {
+          assert.ok(args instanceof Uint8Array);
+          return true;
         }
         if (cmd === 'install_zip_raw') {
           rawCalls++;
@@ -315,6 +319,121 @@ test('新版桌面端 (supportsRawInstallZip) 直接通过二进制 Raw IPC 安�
   assert.equal(totalCount, originalFiles.size);
   assertTocsOnlyInFinalBatch(batchEntryNamesLog);
   assertExtractedMatches(extracted, originalFiles);
+});
+
+test('新版桌面端若被 WebView 降级为 postMessage（probe_raw_ipc 返回 false），自动转入 <=4 MiB 分批 JSON IPC 且不走 HTTP', async () => {
+  const { zipBytes, originalFiles } = await buildSampleAddonZip(8, 5000);
+  const extracted = new Map();
+  const batchEntryNamesLog = [];
+  let rawCalls = 0;
+  let jsonCalls = 0;
+  let fetchCalled = false;
+
+  globalThis.window = {
+    __TAURI_INTERNALS__: {
+      async invoke(cmd, args) {
+        if (cmd === 'ping') {
+          return {
+            status: 'ok',
+            version: '1.0.10',
+            maxBodyBytes: 256 * 1024 * 1024,
+            supportsRawInstallZip: true,
+            platform: 'windows',
+            installations: [],
+          };
+        }
+        if (cmd === 'probe_raw_ipc') {
+          return false;
+        }
+        if (cmd === 'install_zip_raw') {
+          rawCalls++;
+          throw new Error('should not call install_zip_raw when raw transport degraded');
+        }
+        if (cmd === 'install_zip') {
+          jsonCalls++;
+          const bytes = new Uint8Array(args.zipBytes);
+          assert.ok(bytes.byteLength <= 14000);
+          const count = await extractEntriesInto(bytes, extracted, batchEntryNamesLog);
+          return { success: true, fileCount: count };
+        }
+        throw new Error(`unexpected cmd: ${cmd}`);
+      },
+    },
+  };
+
+  globalThis.fetch = async () => {
+    fetchCalled = true;
+    throw new Error('should not call fetch');
+  };
+
+  const totalCount = await agentInstallZip(
+    'C:\\Games\\WoW\\_forever_\\Interface\\AddOns',
+    zipBytes,
+    { maxBatchBytes: 14000 }
+  );
+
+  assert.equal(fetchCalled, false);
+  assert.equal(rawCalls, 0);
+  assert.ok(jsonCalls >= 3);
+  assert.equal(totalCount, originalFiles.size);
+  assertTocsOnlyInFinalBatch(batchEntryNamesLog);
+  assertExtractedMatches(extracted, originalFiles);
+});
+
+test('旧版 JSON IPC 遇到大于单批上限的 ZIP64 多条目整包或超大 .toc 组合时，在发送前直接拒绝，绝不绕过上限', async () => {
+  const { zipBytes } = await buildSampleAddonZip(6, 5000);
+  // 伪造 ZIP64 EOCD totalEntries = 0xffff，触发 planZipBatches 返回 null
+  const zip64Bytes = new Uint8Array(zipBytes);
+  const view = new DataView(zip64Bytes.buffer);
+  view.setUint16(zip64Bytes.byteLength - 12, 0xffff, true);
+
+  let installZipCalled = false;
+  globalThis.window = {
+    __TAURI_INTERNALS__: {
+      async invoke(cmd) {
+        if (cmd === 'ping') {
+          return {
+            status: 'ok',
+            version: '1.0.9',
+            maxBodyBytes: 256 * 1024 * 1024,
+            platform: 'windows',
+            installations: [],
+          };
+        }
+        if (cmd === 'install_zip') {
+          installZipCalled = true;
+          return { success: true, fileCount: 1 };
+        }
+        throw new Error(`unexpected cmd: ${cmd}`);
+      },
+    },
+  };
+
+  await assert.rejects(
+    () =>
+      agentInstallZip('C:\\Games\\WoW\\_forever_\\Interface\\AddOns', zip64Bytes, {
+        maxBatchBytes: 14000,
+      }),
+    /无法按.*上限拆分/
+  );
+  assert.equal(installZipCalled, false, '无法拆分的超限 ZIP64 包不应调用 install_zip');
+
+  // 多个 .toc 组合超过单批上限时，也应在发包前直接抛错（0 批发送）
+  const multiTocZip = new JSZip();
+  multiTocZip.file('BigToc/a.bin', makeBytes(1000, 5), { compression: 'STORE' });
+  multiTocZip.file('BigToc/A.toc', '## Version: 1.0\n' + 'A'.repeat(3000));
+  multiTocZip.file('BigToc/B.toc', '## Version: 1.0\n' + 'B'.repeat(3000));
+  const multiTocBytes = await multiTocZip.generateAsync({ type: 'uint8array', compression: 'STORE' });
+
+  await assert.rejects(
+    () =>
+      agentInstallZip('C:\\Games\\WoW\\_forever_\\Interface\\AddOns', multiTocBytes, {
+        maxBatchBytes: 4500,
+        maxSingleRequestBytes: 10000,
+      }),
+    /无法合并在同一末批中原子更新/
+  );
+  assert.equal(installZipCalled, false, '多 .toc 超限应发包前直接中止');
 });
 
 test('纯浏览器环境连接本地助手时按批次上传且 .toc 置于末批', async () => {

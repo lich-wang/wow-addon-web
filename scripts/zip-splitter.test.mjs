@@ -281,3 +281,16 @@ test('planZipBatches 在 maxBatchBytes 高于 maxSingleBatchBytes 时按较小�
     ['Cap/Cap.toc']
   );
 });
+
+test('planZipBatches 在多个 .toc 总和超过单批上限时直接抛错拒绝拆分，避免跨批提前写入部分版本号', async () => {
+  const zip = new JSZip();
+  zip.file('MultiToc/a.bin', makeBytes(1000, 1), { compression: 'STORE' });
+  zip.file('MultiToc/A.toc', '## Version: 1.0\n' + 'A'.repeat(3000));
+  zip.file('MultiToc/B.toc', '## Version: 1.0\n' + 'B'.repeat(3000));
+  const fullZip = await zip.generateAsync({ type: 'uint8array', compression: 'STORE' });
+
+  assert.throws(
+    () => planZipBatches(fullZip, 4500, 10000),
+    /无法合并在同一末批中原子更新/
+  );
+});
