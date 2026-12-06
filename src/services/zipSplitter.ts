@@ -50,35 +50,66 @@ function computeCrc32(bytes: Uint8Array): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-function extractUnicodePathFromExtra(
+interface UnicodePathInspection {
+  effectiveName: string | null;
+  allNames: string[];
+  invalidReason: string | null;
+}
+
+function inspectUnicodePathExtraFields(
   extraBytes: Uint8Array,
   rawNameBytes: Uint8Array,
   strictUtf8Decoder: TextDecoder
-): string | null {
-  if (extraBytes.byteLength < 9) return null;
+): UnicodePathInspection {
+  let effectiveName: string | null = null;
+  const allNames: string[] = [];
+  let invalidReason: string | null = null;
+
   const view = new DataView(extraBytes.buffer, extraBytes.byteOffset, extraBytes.byteLength);
   let offset = 0;
   while (offset + 4 <= extraBytes.byteLength) {
     const headerId = view.getUint16(offset, true);
     const dataSize = view.getUint16(offset + 2, true);
     if (offset + 4 + dataSize > extraBytes.byteLength) {
+      if (headerId === UNICODE_PATH_EXTRA_ID && invalidReason === null) {
+        invalidReason = 'Info-ZIP Unicode Path (0x7075) 扩展字段被截断';
+      }
       break;
     }
-    if (headerId === UNICODE_PATH_EXTRA_ID && dataSize >= 5) {
-      const version = extraBytes[offset + 4];
-      const expectedCrc = view.getUint32(offset + 5, true);
-      if (version === 1 && expectedCrc === computeCrc32(rawNameBytes)) {
-        try {
-          return strictUtf8Decoder.decode(extraBytes.subarray(offset + 9, offset + 4 + dataSize));
-        } catch {
-          // 畸形 UTF-8 扩展字段交由后续路径安全校验拒绝
-          return '\0';
+    if (headerId === UNICODE_PATH_EXTRA_ID) {
+      if (dataSize < 5) {
+        if (invalidReason === null) {
+          invalidReason = 'Info-ZIP Unicode Path (0x7075) 扩展字段长度异常';
+        }
+      } else {
+        const version = extraBytes[offset + 4];
+        const expectedCrc = view.getUint32(offset + 5, true);
+        if (version !== 1) {
+          if (invalidReason === null) {
+            invalidReason = `Info-ZIP Unicode Path (0x7075) 扩展字段版本不受支持 (${version})`;
+          }
+        } else if (expectedCrc !== computeCrc32(rawNameBytes)) {
+          if (invalidReason === null) {
+            invalidReason = 'Info-ZIP Unicode Path (0x7075) 扩展字段 CRC 校验失败';
+          }
+        } else {
+          try {
+            const decoded = strictUtf8Decoder.decode(
+              extraBytes.subarray(offset + 9, offset + 4 + dataSize)
+            );
+            allNames.push(decoded);
+            effectiveName = decoded;
+          } catch {
+            if (invalidReason === null) {
+              invalidReason = 'Info-ZIP Unicode Path (0x7075) 扩展字段包含无效 UTF-8';
+            }
+          }
         }
       }
     }
     offset += 4 + dataSize;
   }
-  return null;
+  return { effectiveName, allNames, invalidReason };
 }
 
 function isSafeZipEntryPath(fileName: string): boolean {
@@ -86,8 +117,15 @@ function isSafeZipEntryPath(fileName: string): boolean {
   if (fileName.startsWith('/') || fileName.startsWith('\\')) return false;
   if (/^[A-Za-z]:/.test(fileName)) return false;
   const segments = fileName.split(/[\\/]/);
+  let depth = 0;
   for (const seg of segments) {
-    if (seg === '..') return false;
+    if (seg === '' || seg === '.') continue;
+    if (seg === '..') {
+      if (depth === 0) return false;
+      depth -= 1;
+      continue;
+    }
+    depth += 1;
   }
   return true;
 }
@@ -187,6 +225,7 @@ export function planZipBatches(
   const tocEntries: ZipEntrySlice[] = [];
   let firstEncryptedFileName: string | null = null;
   let firstUnsupportedMethod: { fileName: string; method: number } | null = null;
+  let firstInvalidExtra: { fileName: string; reason: string } | null = null;
   let firstUnsafePath: string | null = null;
 
   let cursor = cdOffset;
@@ -245,14 +284,18 @@ export function planZipBatches(
     );
 
     const rawFileName = decoder.decode(cdRawNameBytes);
-    const cdUnicodeName = extractUnicodePathFromExtra(cdExtraBytes, cdRawNameBytes, strictUtf8Decoder);
+    const cdUnicode = inspectUnicodePathExtraFields(
+      cdExtraBytes,
+      cdRawNameBytes,
+      strictUtf8Decoder
+    );
     const lfhRawName = decoder.decode(lfhRawNameBytes);
-    const lfhUnicodeName = extractUnicodePathFromExtra(
+    const lfhUnicode = inspectUnicodePathExtraFields(
       lfhExtraBytes,
       lfhRawNameBytes,
       strictUtf8Decoder
     );
-    const fileName = cdUnicodeName ?? rawFileName;
+    const fileName = cdUnicode.effectiveName ?? rawFileName;
 
     const cdMethod = view.getUint16(cursor + 10, true);
     const lfhFlags = view.getUint16(localHeaderOffset + 6, true);
@@ -273,10 +316,19 @@ export function planZipBatches(
     ) {
       firstUnsupportedMethod = { fileName, method: cdMethod };
     }
+    const extraReason = cdUnicode.invalidReason ?? lfhUnicode.invalidReason;
+    if (firstInvalidExtra === null && extraReason !== null) {
+      firstInvalidExtra = { fileName, reason: extraReason };
+    }
     if (firstUnsafePath === null) {
-      const candidates = [rawFileName, lfhRawName, cdUnicodeName, lfhUnicodeName];
+      const candidates = [
+        rawFileName,
+        lfhRawName,
+        ...cdUnicode.allNames,
+        ...lfhUnicode.allNames,
+      ];
       for (const candidate of candidates) {
-        if (candidate !== null && !isSafeZipEntryPath(candidate)) {
+        if (!isSafeZipEntryPath(candidate)) {
           firstUnsafePath = candidate;
           break;
         }
@@ -316,6 +368,11 @@ export function planZipBatches(
   if (firstUnsupportedMethod !== null) {
     throw new Error(
       `安装包条目 "${firstUnsupportedMethod.fileName}" 使用了不支持的压缩方式 (${firstUnsupportedMethod.method})，无法安装。`
+    );
+  }
+  if (firstInvalidExtra !== null) {
+    throw new Error(
+      `安装包条目 "${firstInvalidExtra.fileName}" 的扩展字段异常：${firstInvalidExtra.reason}，已中止安装。`
     );
   }
   if (firstUnsafePath !== null) {

@@ -319,13 +319,24 @@ test('planZipBatches 在后续条目存在加密标志位时直接抛错拒绝�
   assert.throws(() => planZipBatches(patchedZip, 1500, 10000), /加密条目/);
 });
 
-test('planZipBatches 预检不安全条目路径与不支持的压缩方式，且放行 Addon..backup 类合法目录', async () => {
-  for (const unsafeName of ['../escape.bin', '/abs/file.lua', 'C:drive.lua', 'Addon\\..\\escape.bin']) {
+test('planZipBatches 预检不安全条目路径与不支持的压缩方式，且放行 Addon..backup 及根目录内规范化路径', async () => {
+  for (const unsafeName of ['../escape.bin', '/abs/file.lua', 'C:drive.lua', 'Addon\\..\\..\\escape.bin']) {
     const z = new JSZip();
     z.file('Addon/ok.lua', 'print(1)\n', { compression: 'STORE' });
     z.file(unsafeName, makeBytes(500, 3), { compression: 'STORE' });
     const bytes = await z.generateAsync({ type: 'uint8array', compression: 'STORE' });
     assert.throws(() => planZipBatches(bytes, 400, 10000), /不安全的相对路径/, `应拒绝 ${unsafeName}`);
+  }
+
+  // 归档根目录内部规范化的相对路径（如 Addon/staging/../Core.lua）不应被误拦
+  {
+    const z = new JSZip();
+    z.file('Addon/staging/../Core.lua', 'print("ok")\n', { compression: 'STORE' });
+    z.file('Addon\\staging\\..\\Extra.lua', 'print("ok2")\n', { compression: 'STORE' });
+    z.file('Addon/Addon.toc', '## Version: 1.0\n', { compression: 'STORE' });
+    const bytes = await z.generateAsync({ type: 'uint8array', compression: 'STORE' });
+    const plan = planZipBatches(bytes, 4000, 10000);
+    assert.ok(plan && plan.batches.length === 1);
   }
 
   // 包含 NUL 字节的条目路径（从 CD 中将 a_b.lua 改写为 a\0b.lua）
@@ -383,7 +394,20 @@ function crc32Bytes(bytes) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-function injectCdUnicodePath(rawZipBytes, targetEntryName, unicodePath, corruptCrc = false) {
+function buildUnicodePathTlv(rawNameBytes, unicodePath, { version = 1, corruptCrc = false } = {}) {
+  const unicodeBytes = new TextEncoder().encode(unicodePath);
+  const tlv = new Uint8Array(9 + unicodeBytes.byteLength);
+  const tlvView = new DataView(tlv.buffer);
+  tlvView.setUint16(0, 0x7075, true);
+  tlvView.setUint16(2, 5 + unicodeBytes.byteLength, true);
+  tlv[4] = version;
+  const crc = crc32Bytes(rawNameBytes) ^ (corruptCrc ? 1 : 0);
+  tlvView.setUint32(5, crc >>> 0, true);
+  tlv.set(unicodeBytes, 9);
+  return tlv;
+}
+
+function injectCdUnicodePaths(rawZipBytes, targetEntryName, specs) {
   const view = new DataView(rawZipBytes.buffer, rawZipBytes.byteOffset, rawZipBytes.byteLength);
   const eocdPos = rawZipBytes.byteLength - 22;
   assert.equal(view.getUint32(eocdPos, true), 0x06054b50);
@@ -391,7 +415,6 @@ function injectCdUnicodePath(rawZipBytes, targetEntryName, unicodePath, corruptC
   const cdSize = view.getUint32(eocdPos + 12, true);
   const cdOffset = view.getUint32(eocdPos + 16, true);
   const decoder = new TextDecoder('utf-8');
-  const unicodeBytes = new TextEncoder().encode(unicodePath);
 
   const cdParts = [];
   let cursor = cdOffset;
@@ -403,23 +426,20 @@ function injectCdUnicodePath(rawZipBytes, targetEntryName, unicodePath, corruptC
     const entrySize = 46 + nameLen + extraLen + commentLen;
     const nameBytes = rawZipBytes.subarray(cursor + 46, cursor + 46 + nameLen);
     if (decoder.decode(nameBytes) === targetEntryName) {
-      const tlv = new Uint8Array(9 + unicodeBytes.byteLength);
-      const tlvView = new DataView(tlv.buffer);
-      tlvView.setUint16(0, 0x7075, true);
-      tlvView.setUint16(2, 5 + unicodeBytes.byteLength, true);
-      tlv[4] = 1;
-      const crc = crc32Bytes(nameBytes) ^ (corruptCrc ? 1 : 0);
-      tlvView.setUint32(5, crc >>> 0, true);
-      tlv.set(unicodeBytes, 9);
-
-      const newEntry = new Uint8Array(entrySize + tlv.byteLength);
+      const tlvs = specs.map((spec) => buildUnicodePathTlv(nameBytes, spec.unicodePath, spec));
+      const addedLen = tlvs.reduce((s, t) => s + t.byteLength, 0);
+      const newEntry = new Uint8Array(entrySize + addedLen);
       newEntry.set(rawZipBytes.subarray(cursor, cursor + 46 + nameLen + extraLen), 0);
-      newEntry.set(tlv, 46 + nameLen + extraLen);
+      let tlvPos = 46 + nameLen + extraLen;
+      for (const tlv of tlvs) {
+        newEntry.set(tlv, tlvPos);
+        tlvPos += tlv.byteLength;
+      }
       newEntry.set(
         rawZipBytes.subarray(cursor + 46 + nameLen + extraLen, cursor + entrySize),
-        46 + nameLen + extraLen + tlv.byteLength
+        tlvPos
       );
-      new DataView(newEntry.buffer).setUint16(30, extraLen + tlv.byteLength, true);
+      new DataView(newEntry.buffer).setUint16(30, extraLen + addedLen, true);
       cdParts.push(newEntry);
       injected = true;
     } else {
@@ -451,18 +471,35 @@ test('planZipBatches 预检并正确解析 Info-ZIP Unicode Path (0x7075) 扩展
   const baseBytes = await z.generateAsync({ type: 'uint8array', compression: 'STORE' });
 
   // 1) 有效 CRC 的 0x7075 指向 ../escape.bin 时，即使原始名合法也必须拦截
-  const evilUnicodeZip = injectCdUnicodePath(baseBytes, 'Addon/safe.bin', '../escape.bin');
+  const evilUnicodeZip = injectCdUnicodePaths(baseBytes, 'Addon/safe.bin', [
+    { unicodePath: '../escape.bin' },
+  ]);
   assert.throws(() => planZipBatches(evilUnicodeZip, 1000, 10000), /不安全的相对路径/);
 
   // 2) 有效 CRC 的 0x7075 指向合法中文路径时应采纳为有效 fileName
-  const zhUnicodeZip = injectCdUnicodePath(baseBytes, 'Addon/safe.bin', 'Addon/中文路径.lua');
+  const zhUnicodeZip = injectCdUnicodePaths(baseBytes, 'Addon/safe.bin', [
+    { unicodePath: 'Addon/中文路径.lua' },
+  ]);
   const zhPlan = planZipBatches(zhUnicodeZip, 10000, 20000);
   assert.ok(zhPlan);
   assert.ok(zhPlan.batches[0].entries.some((e) => e.fileName === 'Addon/中文路径.lua'));
 
-  // 3) CRC 不匹配的 0x7075 应被忽略，继续使用原始文件名 Addon/safe.bin
-  const badCrcUnicodeZip = injectCdUnicodePath(baseBytes, 'Addon/safe.bin', '../escape.bin', true);
-  const fallbackPlan = planZipBatches(badCrcUnicodeZip, 10000, 20000);
-  assert.ok(fallbackPlan);
-  assert.ok(fallbackPlan.batches[0].entries.some((e) => e.fileName === 'Addon/safe.bin'));
+  // 3) CRC 不匹配的 0x7075 必须在拆分前直接拒绝（避免 Rust zip 2.2.0 在后续批次报错中断）
+  const badCrcUnicodeZip = injectCdUnicodePaths(baseBytes, 'Addon/safe.bin', [
+    { unicodePath: '../escape.bin', corruptCrc: true },
+  ]);
+  assert.throws(() => planZipBatches(badCrcUnicodeZip, 1000, 10000), /0x7075.*CRC/);
+
+  // 4) 非法 version (例如 version = 2) 且路径为 ../escape.bin 时也必须拦截
+  const badVerUnicodeZip = injectCdUnicodePaths(baseBytes, 'Addon/safe.bin', [
+    { unicodePath: '../escape.bin', version: 2 },
+  ]);
+  assert.throws(() => planZipBatches(badVerUnicodeZip, 1000, 10000), /0x7075.*版本/);
+
+  // 5) 重复 0x7075 字段（第 1 条合法，第 2 条为 ../escape.bin）必须完整遍历并拒绝
+  const dupUnicodeZip = injectCdUnicodePaths(baseBytes, 'Addon/safe.bin', [
+    { unicodePath: 'Addon/first_ok.lua' },
+    { unicodePath: '../escape.bin' },
+  ]);
+  assert.throws(() => planZipBatches(dupUnicodeZip, 1000, 10000), /不安全的相对路径/);
 });
