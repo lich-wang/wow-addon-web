@@ -725,6 +725,149 @@ test('多批次安装遇后续批次含不安全路径（Zip Slip）时，旧版
   assert.equal(rawCalled, false, 'Raw IPC 不应在发现不安全路径后调用 install_zip_raw');
 });
 
+function crc32Bytes(bytes) {
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) {
+    crc ^= bytes[i];
+    for (let k = 0; k < 8; k++) {
+      crc = (crc & 1) !== 0 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function injectCdUnicodePath(rawZipBytes, targetEntryName, unicodePath) {
+  const view = new DataView(rawZipBytes.buffer, rawZipBytes.byteOffset, rawZipBytes.byteLength);
+  const eocdPos = rawZipBytes.byteLength - 22;
+  const totalEntries = view.getUint16(eocdPos + 10, true);
+  const cdOffset = view.getUint32(eocdPos + 16, true);
+  const decoder = new TextDecoder('utf-8');
+  const unicodeBytes = new TextEncoder().encode(unicodePath);
+
+  const cdParts = [];
+  let cursor = cdOffset;
+  let injected = false;
+  for (let i = 0; i < totalEntries; i++) {
+    const nameLen = view.getUint16(cursor + 28, true);
+    const extraLen = view.getUint16(cursor + 30, true);
+    const commentLen = view.getUint16(cursor + 32, true);
+    const entrySize = 46 + nameLen + extraLen + commentLen;
+    const nameBytes = rawZipBytes.subarray(cursor + 46, cursor + 46 + nameLen);
+    if (decoder.decode(nameBytes) === targetEntryName) {
+      const tlv = new Uint8Array(9 + unicodeBytes.byteLength);
+      const tlvView = new DataView(tlv.buffer);
+      tlvView.setUint16(0, 0x7075, true);
+      tlvView.setUint16(2, 5 + unicodeBytes.byteLength, true);
+      tlv[4] = 1;
+      tlvView.setUint32(5, crc32Bytes(nameBytes), true);
+      tlv.set(unicodeBytes, 9);
+
+      const newEntry = new Uint8Array(entrySize + tlv.byteLength);
+      newEntry.set(rawZipBytes.subarray(cursor, cursor + 46 + nameLen + extraLen), 0);
+      newEntry.set(tlv, 46 + nameLen + extraLen);
+      newEntry.set(
+        rawZipBytes.subarray(cursor + 46 + nameLen + extraLen, cursor + entrySize),
+        46 + nameLen + extraLen + tlv.byteLength
+      );
+      new DataView(newEntry.buffer).setUint16(30, extraLen + tlv.byteLength, true);
+      cdParts.push(newEntry);
+      injected = true;
+    } else {
+      cdParts.push(rawZipBytes.subarray(cursor, cursor + entrySize));
+    }
+    cursor += entrySize;
+  }
+  assert.equal(injected, true);
+  const newCdLen = cdParts.reduce((s, p) => s + p.byteLength, 0);
+  const out = new Uint8Array(cdOffset + newCdLen + 22);
+  out.set(rawZipBytes.subarray(0, cdOffset), 0);
+  let pos = cdOffset;
+  for (const part of cdParts) {
+    out.set(part, pos);
+    pos += part.byteLength;
+  }
+  out.set(rawZipBytes.subarray(eocdPos), pos);
+  new DataView(out.buffer).setUint32(pos + 12, newCdLen, true);
+  return out;
+}
+
+test('后续批次原始名合法但 Info-ZIP 0x7075 扩展字段含不安全路径时，JSON IPC 与 Raw IPC 均零调用拒绝', async () => {
+  const z = new JSZip();
+  z.file('Addon/part0.bin', makeBytes(4500, 11), { compression: 'STORE' });
+  z.file('Addon/part1.bin', makeBytes(4500, 22), { compression: 'STORE' });
+  z.file('Addon/safe_later.bin', makeBytes(3000, 33), { compression: 'STORE' });
+  z.file('Addon/Addon.toc', '## Version: 1.0\n', { compression: 'STORE' });
+  const baseZip = await z.generateAsync({ type: 'uint8array', compression: 'STORE' });
+  const unicodeEvilZip = injectCdUnicodePath(baseZip, 'Addon/safe_later.bin', '../escape.bin');
+
+  let jsonCalled = false;
+  globalThis.window = {
+    __TAURI_INTERNALS__: {
+      async invoke(cmd) {
+        if (cmd === 'ping') {
+          return {
+            status: 'ok',
+            version: '1.0.9',
+            maxBodyBytes: 256 * 1024 * 1024,
+            platform: 'windows',
+            installations: [],
+          };
+        }
+        if (cmd === 'install_zip') {
+          jsonCalled = true;
+          return { success: true, fileCount: 1 };
+        }
+        throw new Error(`unexpected cmd: ${cmd}`);
+      },
+    },
+  };
+
+  await assert.rejects(
+    () =>
+      agentInstallZip('C:\\Games\\WoW\\_forever_\\Interface\\AddOns', unicodeEvilZip, {
+        maxBatchBytes: 6000,
+      }),
+    /不安全的相对路径/
+  );
+  assert.equal(jsonCalled, false, 'JSON IPC 不应对 0x7075 逃逸包调用 install_zip');
+
+  resetAgentStateForTests();
+  let rawCalled = false;
+  globalThis.window = {
+    __TAURI_INTERNALS__: {
+      async invoke(cmd) {
+        if (cmd === 'ping') {
+          return {
+            status: 'ok',
+            version: '1.0.10',
+            maxBodyBytes: 256 * 1024 * 1024,
+            supportsRawInstallZip: true,
+            platform: 'windows',
+            installations: [],
+          };
+        }
+        if (cmd === 'probe_raw_ipc') {
+          return true;
+        }
+        if (cmd === 'install_zip_raw') {
+          rawCalled = true;
+          return { success: true, fileCount: 1 };
+        }
+        throw new Error(`unexpected cmd: ${cmd}`);
+      },
+    },
+  };
+
+  await assert.rejects(
+    () =>
+      agentInstallZip('C:\\Games\\WoW\\_forever_\\Interface\\AddOns', unicodeEvilZip, {
+        maxBatchBytes: 6000,
+      }),
+    /不安全的相对路径/
+  );
+  assert.equal(rawCalled, false, 'Raw IPC 不应对 0x7075 逃逸包调用 install_zip_raw');
+});
+
 test('纯浏览器环境连接本地助手时按批次上传且 .toc 置于末批', async () => {
   const { zipBytes, originalFiles } = await buildSampleAddonZip(8, 5000);
   const extracted = new Map();

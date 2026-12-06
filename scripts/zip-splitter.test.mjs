@@ -371,3 +371,98 @@ test('planZipBatches 预检不安全条目路径与不支持的压缩方式，�
     assert.throws(() => planZipBatches(bytes, 400, 10000), /不支持的压缩方式/);
   }
 });
+
+function crc32Bytes(bytes) {
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) {
+    crc ^= bytes[i];
+    for (let k = 0; k < 8; k++) {
+      crc = (crc & 1) !== 0 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function injectCdUnicodePath(rawZipBytes, targetEntryName, unicodePath, corruptCrc = false) {
+  const view = new DataView(rawZipBytes.buffer, rawZipBytes.byteOffset, rawZipBytes.byteLength);
+  const eocdPos = rawZipBytes.byteLength - 22;
+  assert.equal(view.getUint32(eocdPos, true), 0x06054b50);
+  const totalEntries = view.getUint16(eocdPos + 10, true);
+  const cdSize = view.getUint32(eocdPos + 12, true);
+  const cdOffset = view.getUint32(eocdPos + 16, true);
+  const decoder = new TextDecoder('utf-8');
+  const unicodeBytes = new TextEncoder().encode(unicodePath);
+
+  const cdParts = [];
+  let cursor = cdOffset;
+  let injected = false;
+  for (let i = 0; i < totalEntries; i++) {
+    const nameLen = view.getUint16(cursor + 28, true);
+    const extraLen = view.getUint16(cursor + 30, true);
+    const commentLen = view.getUint16(cursor + 32, true);
+    const entrySize = 46 + nameLen + extraLen + commentLen;
+    const nameBytes = rawZipBytes.subarray(cursor + 46, cursor + 46 + nameLen);
+    if (decoder.decode(nameBytes) === targetEntryName) {
+      const tlv = new Uint8Array(9 + unicodeBytes.byteLength);
+      const tlvView = new DataView(tlv.buffer);
+      tlvView.setUint16(0, 0x7075, true);
+      tlvView.setUint16(2, 5 + unicodeBytes.byteLength, true);
+      tlv[4] = 1;
+      const crc = crc32Bytes(nameBytes) ^ (corruptCrc ? 1 : 0);
+      tlvView.setUint32(5, crc >>> 0, true);
+      tlv.set(unicodeBytes, 9);
+
+      const newEntry = new Uint8Array(entrySize + tlv.byteLength);
+      newEntry.set(rawZipBytes.subarray(cursor, cursor + 46 + nameLen + extraLen), 0);
+      newEntry.set(tlv, 46 + nameLen + extraLen);
+      newEntry.set(
+        rawZipBytes.subarray(cursor + 46 + nameLen + extraLen, cursor + entrySize),
+        46 + nameLen + extraLen + tlv.byteLength
+      );
+      new DataView(newEntry.buffer).setUint16(30, extraLen + tlv.byteLength, true);
+      cdParts.push(newEntry);
+      injected = true;
+    } else {
+      cdParts.push(rawZipBytes.subarray(cursor, cursor + entrySize));
+    }
+    cursor += entrySize;
+  }
+  assert.equal(cursor, cdOffset + cdSize);
+  assert.equal(injected, true);
+
+  const newCdLen = cdParts.reduce((s, p) => s + p.byteLength, 0);
+  const out = new Uint8Array(cdOffset + newCdLen + 22);
+  out.set(rawZipBytes.subarray(0, cdOffset), 0);
+  let pos = cdOffset;
+  for (const part of cdParts) {
+    out.set(part, pos);
+    pos += part.byteLength;
+  }
+  out.set(rawZipBytes.subarray(eocdPos), pos);
+  new DataView(out.buffer).setUint32(pos + 12, newCdLen, true);
+  return out;
+}
+
+test('planZipBatches 预检并正确解析 Info-ZIP Unicode Path (0x7075) 扩展字段', async () => {
+  const z = new JSZip();
+  z.file('Addon/ok.lua', 'print(1)\n', { compression: 'STORE' });
+  z.file('Addon/safe.bin', makeBytes(1200, 7), { compression: 'STORE' });
+  z.file('Addon/Addon.toc', '## Version: 1.0\n', { compression: 'STORE' });
+  const baseBytes = await z.generateAsync({ type: 'uint8array', compression: 'STORE' });
+
+  // 1) 有效 CRC 的 0x7075 指向 ../escape.bin 时，即使原始名合法也必须拦截
+  const evilUnicodeZip = injectCdUnicodePath(baseBytes, 'Addon/safe.bin', '../escape.bin');
+  assert.throws(() => planZipBatches(evilUnicodeZip, 1000, 10000), /不安全的相对路径/);
+
+  // 2) 有效 CRC 的 0x7075 指向合法中文路径时应采纳为有效 fileName
+  const zhUnicodeZip = injectCdUnicodePath(baseBytes, 'Addon/safe.bin', 'Addon/中文路径.lua');
+  const zhPlan = planZipBatches(zhUnicodeZip, 10000, 20000);
+  assert.ok(zhPlan);
+  assert.ok(zhPlan.batches[0].entries.some((e) => e.fileName === 'Addon/中文路径.lua'));
+
+  // 3) CRC 不匹配的 0x7075 应被忽略，继续使用原始文件名 Addon/safe.bin
+  const badCrcUnicodeZip = injectCdUnicodePath(baseBytes, 'Addon/safe.bin', '../escape.bin', true);
+  const fallbackPlan = planZipBatches(badCrcUnicodeZip, 10000, 20000);
+  assert.ok(fallbackPlan);
+  assert.ok(fallbackPlan.batches[0].entries.some((e) => e.fileName === 'Addon/safe.bin'));
+});

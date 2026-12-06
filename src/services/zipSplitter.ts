@@ -27,7 +27,59 @@ const LFH_FIXED_SIZE = 30;
 const DATA_DESCRIPTOR_FLAG = 0x08;
 const ENCRYPTED_FLAGS_MASK = 0x0001 | 0x0040;
 const AES_COMPRESSION_METHOD = 99;
+const UNICODE_PATH_EXTRA_ID = 0x7075;
 const SUPPORTED_COMPRESSION_METHODS = new Set([0, 8]); // STORE & DEFLATE
+
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) {
+      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function computeCrc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.byteLength; i++) {
+    crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function extractUnicodePathFromExtra(
+  extraBytes: Uint8Array,
+  rawNameBytes: Uint8Array,
+  strictUtf8Decoder: TextDecoder
+): string | null {
+  if (extraBytes.byteLength < 9) return null;
+  const view = new DataView(extraBytes.buffer, extraBytes.byteOffset, extraBytes.byteLength);
+  let offset = 0;
+  while (offset + 4 <= extraBytes.byteLength) {
+    const headerId = view.getUint16(offset, true);
+    const dataSize = view.getUint16(offset + 2, true);
+    if (offset + 4 + dataSize > extraBytes.byteLength) {
+      break;
+    }
+    if (headerId === UNICODE_PATH_EXTRA_ID && dataSize >= 5) {
+      const version = extraBytes[offset + 4];
+      const expectedCrc = view.getUint32(offset + 5, true);
+      if (version === 1 && expectedCrc === computeCrc32(rawNameBytes)) {
+        try {
+          return strictUtf8Decoder.decode(extraBytes.subarray(offset + 9, offset + 4 + dataSize));
+        } catch {
+          // 畸形 UTF-8 扩展字段交由后续路径安全校验拒绝
+          return '\0';
+        }
+      }
+    }
+    offset += 4 + dataSize;
+  }
+  return null;
+}
 
 function isSafeZipEntryPath(fileName: string): boolean {
   if (!fileName || fileName.includes('\0')) return false;
@@ -130,6 +182,7 @@ export function planZipBatches(
 
   const cdEnd = cdOffset + cdSize;
   const decoder = new TextDecoder('utf-8');
+  const strictUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
   const regularEntries: ZipEntrySlice[] = [];
   const tocEntries: ZipEntrySlice[] = [];
   let firstEncryptedFileName: string | null = null;
@@ -174,7 +227,33 @@ export function planZipBatches(
       return null;
     }
 
-    const fileName = decoder.decode(zipBytes.subarray(cursor + CD_FIXED_SIZE, cursor + CD_FIXED_SIZE + nameLen));
+    const cdRawNameBytes = zipBytes.subarray(
+      cursor + CD_FIXED_SIZE,
+      cursor + CD_FIXED_SIZE + nameLen
+    );
+    const cdExtraBytes = zipBytes.subarray(
+      cursor + CD_FIXED_SIZE + nameLen,
+      cursor + CD_FIXED_SIZE + nameLen + extraLen
+    );
+    const lfhRawNameBytes = zipBytes.subarray(
+      localHeaderOffset + LFH_FIXED_SIZE,
+      localHeaderOffset + LFH_FIXED_SIZE + lfhNameLen
+    );
+    const lfhExtraBytes = zipBytes.subarray(
+      localHeaderOffset + LFH_FIXED_SIZE + lfhNameLen,
+      localHeaderOffset + LFH_FIXED_SIZE + lfhNameLen + lfhExtraLen
+    );
+
+    const rawFileName = decoder.decode(cdRawNameBytes);
+    const cdUnicodeName = extractUnicodePathFromExtra(cdExtraBytes, cdRawNameBytes, strictUtf8Decoder);
+    const lfhRawName = decoder.decode(lfhRawNameBytes);
+    const lfhUnicodeName = extractUnicodePathFromExtra(
+      lfhExtraBytes,
+      lfhRawNameBytes,
+      strictUtf8Decoder
+    );
+    const fileName = cdUnicodeName ?? rawFileName;
+
     const cdMethod = view.getUint16(cursor + 10, true);
     const lfhFlags = view.getUint16(localHeaderOffset + 6, true);
     const lfhMethod = view.getUint16(localHeaderOffset + 8, true);
@@ -194,8 +273,14 @@ export function planZipBatches(
     ) {
       firstUnsupportedMethod = { fileName, method: cdMethod };
     }
-    if (firstUnsafePath === null && !isSafeZipEntryPath(fileName)) {
-      firstUnsafePath = fileName;
+    if (firstUnsafePath === null) {
+      const candidates = [rawFileName, lfhRawName, cdUnicodeName, lfhUnicodeName];
+      for (const candidate of candidates) {
+        if (candidate !== null && !isSafeZipEntryPath(candidate)) {
+          firstUnsafePath = candidate;
+          break;
+        }
+      }
     }
 
     const slice: ZipEntrySlice = {
