@@ -25,6 +25,20 @@ const MAX_BATCH_ENTRIES = 0xffff - 1;
 const CD_FIXED_SIZE = 46;
 const LFH_FIXED_SIZE = 30;
 const DATA_DESCRIPTOR_FLAG = 0x08;
+const ENCRYPTED_FLAGS_MASK = 0x0001 | 0x0040;
+const AES_COMPRESSION_METHOD = 99;
+const SUPPORTED_COMPRESSION_METHODS = new Set([0, 8]); // STORE & DEFLATE
+
+function isSafeZipEntryPath(fileName: string): boolean {
+  if (!fileName || fileName.includes('\0')) return false;
+  if (fileName.startsWith('/') || fileName.startsWith('\\')) return false;
+  if (/^[A-Za-z]:/.test(fileName)) return false;
+  const segments = fileName.split(/[\\/]/);
+  for (const seg of segments) {
+    if (seg === '..') return false;
+  }
+  return true;
+}
 
 export interface ZipEntrySlice {
   fileName: string;
@@ -118,6 +132,9 @@ export function planZipBatches(
   const decoder = new TextDecoder('utf-8');
   const regularEntries: ZipEntrySlice[] = [];
   const tocEntries: ZipEntrySlice[] = [];
+  let firstEncryptedFileName: string | null = null;
+  let firstUnsupportedMethod: { fileName: string; method: number } | null = null;
+  let firstUnsafePath: string | null = null;
 
   let cursor = cdOffset;
   for (let i = 0; i < totalEntries; i++) {
@@ -158,6 +175,29 @@ export function planZipBatches(
     }
 
     const fileName = decoder.decode(zipBytes.subarray(cursor + CD_FIXED_SIZE, cursor + CD_FIXED_SIZE + nameLen));
+    const cdMethod = view.getUint16(cursor + 10, true);
+    const lfhFlags = view.getUint16(localHeaderOffset + 6, true);
+    const lfhMethod = view.getUint16(localHeaderOffset + 8, true);
+    if (
+      firstEncryptedFileName === null &&
+      (((flags | lfhFlags) & ENCRYPTED_FLAGS_MASK) !== 0 ||
+        cdMethod === AES_COMPRESSION_METHOD ||
+        lfhMethod === AES_COMPRESSION_METHOD)
+    ) {
+      firstEncryptedFileName = fileName;
+    }
+    if (
+      firstUnsupportedMethod === null &&
+      (!SUPPORTED_COMPRESSION_METHODS.has(cdMethod) ||
+        !SUPPORTED_COMPRESSION_METHODS.has(lfhMethod) ||
+        cdMethod !== lfhMethod)
+    ) {
+      firstUnsupportedMethod = { fileName, method: cdMethod };
+    }
+    if (firstUnsafePath === null && !isSafeZipEntryPath(fileName)) {
+      firstUnsafePath = fileName;
+    }
+
     const slice: ZipEntrySlice = {
       fileName,
       isToc: /\.toc$/i.test(fileName),
@@ -181,6 +221,22 @@ export function planZipBatches(
 
   if (cursor !== cdEnd) {
     return null;
+  }
+
+  if (firstEncryptedFileName !== null) {
+    throw new Error(
+      `安装包包含加密条目 "${firstEncryptedFileName}"，不支持安装需要密码的 ZIP 压缩包。`
+    );
+  }
+  if (firstUnsupportedMethod !== null) {
+    throw new Error(
+      `安装包条目 "${firstUnsupportedMethod.fileName}" 使用了不支持的压缩方式 (${firstUnsupportedMethod.method})，无法安装。`
+    );
+  }
+  if (firstUnsafePath !== null) {
+    throw new Error(
+      `安装包包含不安全的相对路径 "${firstUnsafePath}"，已中止安装。`
+    );
   }
 
   const hasHardLimit =
@@ -236,12 +292,30 @@ export function planZipBatches(
   appendEntries(regularEntries, false);
   if (tocEntries.length > 0) {
     const tocTotalBytes = tocEntries.reduce((sum, entry) => sum + getEntryBatchBytes(entry), 0);
+    const tocBatchBytes = EOCD_MIN_SIZE + tocTotalBytes;
+    if (tocEntries.length > MAX_BATCH_ENTRIES) {
+      throw new Error(
+        `*.toc 文件数量（${tocEntries.length}）超过单批条目上限，无法合并在同一末批中原子更新，已中止安装。`
+      );
+    }
+    if (tocEntries.length > 1 && tocBatchBytes > effectiveMaxBatchBytes) {
+      const tocMb = (tocBatchBytes / (1024 * 1024)).toFixed(1);
+      const limitMb = (effectiveMaxBatchBytes / (1024 * 1024)).toFixed(1);
+      throw new Error(
+        `所有 .toc 文件总计约 ${tocMb} MB，超过单批上限（${limitMb} MB），无法合并在同一末批中原子更新，已中止安装以避免版本号部分写入。`
+      );
+    }
     const lastBatch = batches[batches.length - 1];
     const canShareLastBatch =
       lastBatch !== undefined &&
       lastBatch.estimatedBytes + tocTotalBytes <= effectiveMaxBatchBytes &&
       lastBatch.entries.length + tocEntries.length <= MAX_BATCH_ENTRIES;
-    appendEntries(tocEntries, canShareLastBatch);
+    if (canShareLastBatch) {
+      lastBatch.entries.push(...tocEntries);
+      lastBatch.estimatedBytes += tocTotalBytes;
+    } else {
+      batches.push({ entries: tocEntries, estimatedBytes: tocBatchBytes });
+    }
   }
 
   if (batches.length === 0) return null;

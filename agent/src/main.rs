@@ -1,8 +1,9 @@
 use axum::{
     body::Bytes,
-    extract::{DefaultBodyLimit, Query},
-    http::{header::HeaderName, HeaderValue, StatusCode},
-    response::{IntoResponse, Json},
+    extract::{DefaultBodyLimit, Query, Request},
+    http::{header, HeaderValue, StatusCode},
+    middleware::{self, Next},
+    response::{IntoResponse, Json, Response},
     routing::{get, post},
     Router,
 };
@@ -16,7 +17,7 @@ use std::{
     time::Duration,
 };
 use sysinfo::System;
-use tower_http::cors::{Any, CorsLayer};
+use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 
 const PORT: u16 = 24642;
 const WEB_URL: &str = "https://wow.lich.tech";
@@ -360,60 +361,71 @@ fn scan_addons_dir(addons_path: &Path) -> Vec<AddonInfo> {
     addons
 }
 
-#[tokio::main]
-async fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    let no_browser = args.iter().any(|arg| arg == "--no-browser");
+fn is_safe_folder_name(name: &str) -> bool {
+    if name.is_empty() || name.contains('/') || name.contains('\\') {
+        return false;
+    }
+    let mut comps = Path::new(name).components();
+    matches!(
+        (comps.next(), comps.next()),
+        (Some(std::path::Component::Normal(_)), None)
+    )
+}
 
-    println!("============================================================");
-    println!("  魔兽世界网页插件管理器 - 本地极速助手 (v1.0.0)");
-    println!("  监听本地端口: http://127.0.0.1:{}", PORT);
-    println!("  解决浏览器系统盘 (C:\\Program Files) 权限拦截与 Safari 兼容");
-    println!("============================================================");
+fn is_valid_loopback_origin(origin: &str, prefix: &str) -> bool {
+    if origin == prefix {
+        return true;
+    }
+    if let Some(port) = origin.strip_prefix(&format!("{}:", prefix)) {
+        return !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit());
+    }
+    false
+}
 
-    let installs = find_wow_installations();
-    if !installs.is_empty() {
-        println!("\n[✓] 自动发现本机魔兽世界版本 (共 {} 个):", installs.len());
-        for (i, inst) in installs.iter().enumerate() {
-            let status_tag = if inst.is_running { " [🟢 正在运行中]" } else { "" };
-            println!("    {}. {}{}", i + 1, inst.name, status_tag);
-            println!("       -> {}", inst.addons_path);
+fn is_allowed_origin(origin: &HeaderValue) -> bool {
+    let Ok(raw) = origin.to_str() else {
+        return false;
+    };
+    let origin_str = raw.trim().to_ascii_lowercase();
+    if matches!(
+        origin_str.as_str(),
+        "https://wow.lich.tech"
+            | "https://wow-addon-web.pages.dev"
+            | "tauri://localhost"
+            | "https://tauri.localhost"
+            | "http://tauri.localhost"
+    ) {
+        return true;
+    }
+    if is_valid_loopback_origin(&origin_str, "http://localhost")
+        || is_valid_loopback_origin(&origin_str, "http://127.0.0.1")
+    {
+        return true;
+    }
+    if let Some(rest) = origin_str.strip_prefix("https://") {
+        if let Some(sub) = rest.strip_suffix(".wow-addon-web.pages.dev") {
+            return !sub.is_empty()
+                && sub.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
         }
-    } else {
-        println!("\n[!] 未在默认路径发现魔兽客户端，请在网页中点击选择路径");
     }
+    false
+}
 
-    if !no_browser {
-        tokio::spawn(async {
-            tokio::time::sleep(Duration::from_millis(600)).await;
-            println!("\n[→] 正在打开网页端: {}", WEB_URL);
-
-            #[cfg(target_os = "macos")]
-            {
-                // On macOS, prefer Chrome or Edge so it works even if Safari is system default browser
-                let opened = std::process::Command::new("open")
-                    .args(["-a", "Google Chrome", WEB_URL])
-                    .status()
-                    .map(|s| s.success())
-                    .unwrap_or(false)
-                    || std::process::Command::new("open")
-                        .args(["-a", "Microsoft Edge", WEB_URL])
-                        .status()
-                        .map(|s| s.success())
-                        .unwrap_or(false);
-                if !opened {
-                    let _ = open::that(WEB_URL);
-                }
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                let _ = open::that(WEB_URL);
-            }
-        });
+async fn enforce_allowed_origin(req: Request, next: Next) -> Response {
+    if let Some(origin) = req.headers().get(header::ORIGIN) {
+        if !is_allowed_origin(origin) {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({ "error": "Forbidden origin" })),
+            )
+                .into_response();
+        }
     }
+    next.run(req).await
+}
 
-    // Build Axum Router
-    let app = Router::new()
+fn build_agent_router() -> Router {
+    Router::new()
         .route(
             "/api/ping",
             get(|| async move {
@@ -494,6 +506,12 @@ async fn main() {
         .route(
             "/api/delete",
             post(|Json(req): Json<DeleteRequest>| async move {
+                if !is_safe_folder_name(&req.folder_name) {
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        Json(serde_json::json!({ "error": "非法的插件目录名称" })),
+                    );
+                }
                 let base = PathBuf::from(&req.addons_path);
                 let target = base.join(&req.folder_name);
 
@@ -516,19 +534,19 @@ async fn main() {
         .route(
             "/api/install-zip",
             post(|Query(q): Query<InstallZipQuery>, headers: axum::http::HeaderMap, body: Bytes| async move {
-                        let target_path_str = if let Some(p) = q.path.filter(|s| !s.trim().is_empty()) {
-                            p
-                        } else if let Some(val) = headers.get("x-addons-path") {
-                            match val.to_str() {
-                                Ok(s) => s.to_string(),
-                                Err(_) => match String::from_utf8(val.as_bytes().to_vec()) {
-                                    Ok(s) => s,
-                                    Err(_) => return (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": "Invalid target path header" }))),
-                                },
-                            }
-                        } else {
-                            return (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": "Missing path parameter or x-addons-path header" })));
-                        };
+                let target_path_str = if let Some(p) = q.path.filter(|s| !s.trim().is_empty()) {
+                    p
+                } else if let Some(val) = headers.get("x-addons-path") {
+                    match val.to_str() {
+                        Ok(s) => s.to_string(),
+                        Err(_) => match String::from_utf8(val.as_bytes().to_vec()) {
+                            Ok(s) => s,
+                            Err(_) => return (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": "Invalid target path header" }))),
+                        },
+                    }
+                } else {
+                    return (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": "Missing path parameter or x-addons-path header" })));
+                };
 
                 let target_dir = PathBuf::from(&target_path_str);
                 if !target_dir.is_dir() {
@@ -546,6 +564,14 @@ async fn main() {
                     let cursor = Cursor::new(body);
                     let mut zip = zip::ZipArchive::new(cursor)
                         .map_err(|e| (StatusCode::BAD_REQUEST, format!("Invalid ZIP archive: {}", e)))?;
+                    for i in 0..zip.len() {
+                        let file = zip
+                            .by_index(i)
+                            .map_err(|e| (StatusCode::BAD_REQUEST, format!("Failed to read zip entry: {}", e)))?;
+                        if file.enclosed_name().is_none() {
+                            return Err((StatusCode::BAD_REQUEST, "Zip contains unsafe relative paths".to_string()));
+                        }
+                    }
                     let file_count = zip.len();
                     zip.extract(&target_dir)
                         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("Extract error: {}", e)))?;
@@ -572,24 +598,82 @@ async fn main() {
                 Json(serde_json::json!({ "success": true }))
             }),
         )
-        // Add Private Network Access & CORS headers middleware
+        // Add Private Network Access & CORS headers middleware (strict origin allowlist)
         .layer(
             tower::ServiceBuilder::new()
                 // OpenMap 的 Forever 包含整套地图贴图，压缩包已达 198 MB（208,253,793 B）。
                 // 原来的 200 MiB 上限只剩 1.4 MB 余量，抬高到 256 MiB 留出增长空间；
                 // 注意请求体是先整块缓冲再交给处理函数的，所以这个值同时也是单请求的内存上限。
                 .layer(DefaultBodyLimit::max(MAX_INSTALL_BODY_BYTES))
+                .layer(middleware::from_fn(enforce_allowed_origin))
                 .layer(
                     CorsLayer::new()
-                        .allow_origin(Any)
+                        .allow_origin(AllowOrigin::predicate(
+                            |origin: &HeaderValue, _parts: &axum::http::request::Parts| {
+                                is_allowed_origin(origin)
+                            },
+                        ))
                         .allow_methods(Any)
-                        .allow_headers(Any),
-                )
-                .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
-                    HeaderName::from_static("access-control-allow-private-network"),
-                    HeaderValue::from_static("true"),
-                )),
-        );
+                        .allow_headers(Any)
+                        .allow_private_network(true),
+                ),
+        )
+}
+
+#[tokio::main]
+async fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let no_browser = args.iter().any(|arg| arg == "--no-browser");
+
+    println!("============================================================");
+    println!("  魔兽世界网页插件管理器 - 本地极速助手 (v1.0.0)");
+    println!("  监听本地端口: http://127.0.0.1:{}", PORT);
+    println!("  解决浏览器系统盘 (C:\\Program Files) 权限拦截与 Safari 兼容");
+    println!("============================================================");
+
+    let installs = find_wow_installations();
+    if !installs.is_empty() {
+        println!("\n[✓] 自动发现本机魔兽世界版本 (共 {} 个):", installs.len());
+        for (i, inst) in installs.iter().enumerate() {
+            let status_tag = if inst.is_running { " [🟢 正在运行中]" } else { "" };
+            println!("    {}. {}{}", i + 1, inst.name, status_tag);
+            println!("       -> {}", inst.addons_path);
+        }
+    } else {
+        println!("\n[!] 未在默认路径发现魔兽客户端，请在网页中点击选择路径");
+    }
+
+    if !no_browser {
+        tokio::spawn(async {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            println!("\n[→] 正在打开网页端: {}", WEB_URL);
+
+            #[cfg(target_os = "macos")]
+            {
+                // On macOS, prefer Chrome or Edge so it works even if Safari is system default browser
+                let opened = std::process::Command::new("open")
+                    .args(["-a", "Google Chrome", WEB_URL])
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false)
+                    || std::process::Command::new("open")
+                        .args(["-a", "Microsoft Edge", WEB_URL])
+                        .status()
+                        .map(|s| s.success())
+                        .unwrap_or(false);
+                if !opened {
+                    let _ = open::that(WEB_URL);
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = open::that(WEB_URL);
+            }
+        });
+    }
+
+    // Build Axum Router
+    let app = build_agent_router();
 
     let listener = tokio::net::TcpListener::bind(format!("127.0.0.1:{}", PORT))
         .await
@@ -597,4 +681,81 @@ async fn main() {
 
     println!("\n助手运行中... 请保持本窗口运行。按 Ctrl+C 可退出。");
     axum::serve(listener, app).await.unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn send_raw_http(addr: std::net::SocketAddr, request: &str) -> String {
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut buf = Vec::new();
+        stream.read_to_end(&mut buf).await.unwrap();
+        String::from_utf8_lossy(&buf).to_string()
+    }
+
+    #[tokio::test]
+    async fn agent_pna_preflight_allows_trusted_origin_and_blocks_evil_origin() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            axum::serve(listener, build_agent_router()).await.unwrap();
+        });
+
+        let ok_req = format!(
+            "OPTIONS /api/install-zip HTTP/1.1\r\n\
+             Host: {}\r\n\
+             Origin: https://wow.lich.tech\r\n\
+             Access-Control-Request-Method: POST\r\n\
+             Access-Control-Request-Headers: content-type\r\n\
+             Access-Control-Request-Private-Network: true\r\n\
+             Connection: close\r\n\r\n",
+            addr
+        );
+        let ok_resp = send_raw_http(addr, &ok_req).await;
+        let ok_lower = ok_resp.to_ascii_lowercase();
+        assert!(ok_resp.starts_with("HTTP/1.1 200") || ok_resp.starts_with("HTTP/1.1 204"));
+        assert!(ok_lower.contains("access-control-allow-origin: https://wow.lich.tech"));
+        assert!(ok_lower.contains("access-control-allow-private-network: true"));
+
+        let evil_req = format!(
+            "POST /api/delete HTTP/1.1\r\n\
+             Host: {}\r\n\
+             Origin: https://evil.example\r\n\
+             Content-Type: application/json\r\n\
+             Content-Length: 2\r\n\
+             Connection: close\r\n\r\n{{}}",
+            addr
+        );
+        let evil_resp = send_raw_http(addr, &evil_req).await;
+        assert!(evil_resp.starts_with("HTTP/1.1 403"));
+
+        let probe_req = format!(
+            "POST /api/install-zip HTTP/1.1\r\n\
+             Host: {}\r\n\
+             Origin: https://wow.lich.tech\r\n\
+             Content-Type: application/zip\r\n\
+             Content-Length: 0\r\n\
+             Connection: close\r\n\r\n",
+            addr
+        );
+        let probe_resp = send_raw_http(addr, &probe_req).await;
+        assert!(probe_resp.starts_with("HTTP/1.1 400"));
+
+        handle.abort();
+    }
+
+    #[test]
+    fn safe_folder_name_allows_internal_dots_and_blocks_traversal() {
+        assert!(is_safe_folder_name("OpenMap"));
+        assert!(is_safe_folder_name("Addon..backup"));
+        assert!(!is_safe_folder_name(""));
+        assert!(!is_safe_folder_name("."));
+        assert!(!is_safe_folder_name(".."));
+        assert!(!is_safe_folder_name("a/b"));
+        assert!(!is_safe_folder_name("a\\b"));
+        assert!(!is_safe_folder_name("../escape"));
+    }
 }

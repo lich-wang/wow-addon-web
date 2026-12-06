@@ -12,6 +12,8 @@
 - [五、标准研发流程 (端到端)](#五标准研发流程-端到端)
 - [六、质量门禁与 CI/CD 机制](#六质量门禁与-cicd-机制)
 - [七、CodeRabbit 状态检查与常见问题排查](#七coderabbit-状态检查与常见问题排查)
+- [八、PR 提交、审核跟踪与合并标准流程](#八pr-提交审核跟踪与合并标准流程)
+- [九、桌面端与本地助手安装链路硬性约束](#九桌面端与本地助手安装链路硬性约束)
 
 ---
 
@@ -208,4 +210,21 @@ git push origin feat/add-addon-search
      - 仅当运行结论为 `success` 时，判定部署完成。
      - 若结论为 `failure`、`cancelled` 或 `timed_out`，执行 `gh run view <RUN_ID> --log-failed` 查看失败日志并报告，不得判定部署完成。
      - 若暂未查询到对应运行，等待片刻后重新查询；仍无结果时向操作者报告，不得判定部署完成。
+
+---
+
+## 九、桌面端与本地助手安装链路硬性约束
+
+为避免桌面客户端更新 OpenMap 等大体积插件时再次出现 `无法连接到本地助手 (127.0.0.1:24642)` 或跨站安全退化，所有涉及安装链路、Tauri IPC 与本地 HTTP Bridge 的改动必须遵守以下约束：
+
+1. **桌面端不得经过 `127.0.0.1:24642` 安装插件**：
+   - 桌面端（`isTauriEnv() === true`）安装插件时，一律直接走原生 Tauri IPC，严禁请求 `http://127.0.0.1:24642`（从而从根源上消除本地环回/PNA 拦截以及 HTTP 与 IPC 并发写同一目录的可能）：
+     - 若 `ping` 返回 `supportsRawInstallZip: true`，需先通过 `probe_raw_ipc` 确认当前 WebView 实际支持二进制 Raw IPC，支持则走 `install_zip_raw`；若被降级为 `postMessage` 传输，自动切换至 `installZipViaTauriJsonIpc`。
+     - 兼容已发布旧版桌面端时，直接通过 `installZipViaTauriJsonIpc` 零重压缩拆批走 `invoke('install_zip')`（正常多条目批次严格 `<= 4 MiB`，所有 `*.toc` 置于最后一批；因不重压缩，处于 `(4 MiB, 32 MiB]` 区间的不可拆分单文件会单独隔离成单条目批次并输出告警，超过 `32 MiB` 硬上限的单文件直接拒绝）。
+   - 纯浏览器模式继续通过本地 HTTP Bridge（`127.0.0.1:24642`）分批上传。
+2. **本地 HTTP Bridge 严格 Origin 白名单与 PNA 预检**：
+   - `src-tauri/src/bridge.rs` 与 `agent/src/main.rs` 启用 `.allow_private_network(true)` 时，必须同时在路由外层强制校验 `Origin` 白名单（仅放行 `https://wow.lich.tech`、`https://wow-addon-web.pages.dev`、`https://<subdomain>.wow-addon-web.pages.dev`、`tauri://localhost`、`http(s)://tauri.localhost` 及 `http://localhost[:port]` / `http://127.0.0.1[:port]`），禁止对任意来源放开写接口或返回 PNA 放行头。
+3. **必备自动化测试门禁**：
+   - 修改 `src/services/agentService.ts`、`src/services/zipSplitter.ts`、`src-tauri/` 或 `agent/` 后，必须同步维护并全量通过 `npm run test:zip`、`npm run test:agent` 以及 PR CI 中的 `rust-bridge-check`（`cargo test`）。
+
 

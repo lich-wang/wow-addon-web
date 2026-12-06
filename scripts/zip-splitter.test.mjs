@@ -281,3 +281,93 @@ test('planZipBatches 在 maxBatchBytes 高于 maxSingleBatchBytes 时按较小�
     ['Cap/Cap.toc']
   );
 });
+
+test('planZipBatches 在多个 .toc 总和超过单批上限时直接抛错拒绝拆分，避免跨批提前写入部分版本号', async () => {
+  const zip = new JSZip();
+  zip.file('MultiToc/a.bin', makeBytes(1000, 1), { compression: 'STORE' });
+  zip.file('MultiToc/A.toc', '## Version: 1.0\n' + 'A'.repeat(3000));
+  zip.file('MultiToc/B.toc', '## Version: 1.0\n' + 'B'.repeat(3000));
+  const fullZip = await zip.generateAsync({ type: 'uint8array', compression: 'STORE' });
+
+  assert.throws(
+    () => planZipBatches(fullZip, 4500, 10000),
+    /无法合并在同一末批中原子更新/
+  );
+});
+
+test('planZipBatches 在后续条目存在加密标志位时直接抛错拒绝拆分', async () => {
+  const zip = new JSZip();
+  zip.file('Enc/plain.lua', 'print("ok")\n', { compression: 'STORE' });
+  zip.file('Enc/secret.bin', makeBytes(2000, 9), { compression: 'STORE' });
+  zip.file('Enc/Enc.toc', '## Version: 1.0\n', { compression: 'STORE' });
+  const rawZip = await zip.generateAsync({ type: 'uint8array', compression: 'STORE' });
+
+  const patchedZip = new Uint8Array(rawZip);
+  const view = new DataView(patchedZip.buffer);
+  const eocdPos = patchedZip.byteLength - 22;
+  const cdOffset = view.getUint32(eocdPos + 16, true);
+  // 跳过第一个条目，将第二个条目的 Central Directory 通用位标志置入加密 bit 0
+  const cd1Size =
+    46 +
+    view.getUint16(cdOffset + 28, true) +
+    view.getUint16(cdOffset + 30, true) +
+    view.getUint16(cdOffset + 32, true);
+  const cd2 = cdOffset + cd1Size;
+  assert.equal(view.getUint32(cd2, true), 0x02014b50);
+  view.setUint16(cd2 + 8, view.getUint16(cd2 + 8, true) | 0x0001, true);
+
+  assert.throws(() => planZipBatches(patchedZip, 1500, 10000), /加密条目/);
+});
+
+test('planZipBatches 预检不安全条目路径与不支持的压缩方式，且放行 Addon..backup 类合法目录', async () => {
+  for (const unsafeName of ['../escape.bin', '/abs/file.lua', 'C:drive.lua', 'Addon\\..\\escape.bin']) {
+    const z = new JSZip();
+    z.file('Addon/ok.lua', 'print(1)\n', { compression: 'STORE' });
+    z.file(unsafeName, makeBytes(500, 3), { compression: 'STORE' });
+    const bytes = await z.generateAsync({ type: 'uint8array', compression: 'STORE' });
+    assert.throws(() => planZipBatches(bytes, 400, 10000), /不安全的相对路径/, `应拒绝 ${unsafeName}`);
+  }
+
+  // 包含 NUL 字节的条目路径（从 CD 中将 a_b.lua 改写为 a\0b.lua）
+  {
+    const z = new JSZip();
+    z.file('a_b.lua', 'print(1)\n', { compression: 'STORE' });
+    const bytes = new Uint8Array(await z.generateAsync({ type: 'uint8array', compression: 'STORE' }));
+    const view = new DataView(bytes.buffer);
+    const eocdPos = bytes.byteLength - 22;
+    const cdOffset = view.getUint32(eocdPos + 16, true);
+    const nameLen = view.getUint16(cdOffset + 28, true);
+    let patched = false;
+    for (let j = 0; j < nameLen; j++) {
+      if (bytes[cdOffset + 46 + j] === '_'.charCodeAt(0)) {
+        bytes[cdOffset + 46 + j] = 0x00;
+        patched = true;
+        break;
+      }
+    }
+    assert.equal(patched, true);
+    assert.throws(() => planZipBatches(bytes, 400, 10000), /不安全的相对路径/);
+  }
+
+  // 合法的 Addon..backup/file.lua 不应被误拦截
+  {
+    const z = new JSZip();
+    z.file('Addon..backup/file.lua', 'print(2)\n', { compression: 'STORE' });
+    z.file('Addon..backup/Addon.toc', '## Version: 1.0\n', { compression: 'STORE' });
+    const bytes = await z.generateAsync({ type: 'uint8array', compression: 'STORE' });
+    const plan = planZipBatches(bytes, 4000, 10000);
+    assert.ok(plan && plan.batches.length === 1);
+  }
+
+  // 不支持的压缩方式（例如 CD method = 12 bzip2）应在发送前拒绝
+  {
+    const z = new JSZip();
+    z.file('Addon/a.lua', 'print(3)\n', { compression: 'STORE' });
+    const bytes = new Uint8Array(await z.generateAsync({ type: 'uint8array', compression: 'STORE' }));
+    const view = new DataView(bytes.buffer);
+    const eocdPos = bytes.byteLength - 22;
+    const cdOffset = view.getUint32(eocdPos + 16, true);
+    view.setUint16(cdOffset + 10, 12, true);
+    assert.throws(() => planZipBatches(bytes, 400, 10000), /不支持的压缩方式/);
+  }
+});

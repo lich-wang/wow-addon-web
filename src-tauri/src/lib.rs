@@ -1,7 +1,30 @@
 mod bridge;
 
 use serde_json::{json, Value};
-use std::{fs, io::Cursor, path::PathBuf};
+use std::{fs, path::PathBuf};
+
+fn decode_percent_utf8(input: &str) -> Result<String, String> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return Err("路径编码格式无效".to_string());
+            }
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3])
+                .map_err(|_| "路径编码格式无效".to_string())?;
+            let val = u8::from_str_radix(hex, 16)
+                .map_err(|_| "路径编码格式无效".to_string())?;
+            out.push(val);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).map_err(|_| "路径不是有效的 UTF-8 编码".to_string())
+}
 
 #[tauri::command]
 fn ping() -> Result<Value, String> {
@@ -10,6 +33,7 @@ fn ping() -> Result<Value, String> {
         "status": "ok",
         "version": env!("CARGO_PKG_VERSION"),
         "maxBodyBytes": bridge::MAX_INSTALL_BODY_BYTES,
+        "supportsRawInstallZip": true,
         "platform": std::env::consts::OS,
         "installations": installs
     }))
@@ -66,21 +90,85 @@ fn delete_addon(addons_path: String, folder_name: String) -> Result<Value, Strin
 }
 
 #[tauri::command]
-fn install_zip(addons_path: String, zip_bytes: Vec<u8>) -> Result<Value, String> {
+async fn install_zip(addons_path: String, zip_bytes: Vec<u8>) -> Result<Value, String> {
     let target_dir = PathBuf::from(&addons_path);
     if !target_dir.is_dir() {
         return Err("目标目录不存在".to_string());
     }
-    let cursor = Cursor::new(zip_bytes);
-    let mut zip = zip::ZipArchive::new(cursor).map_err(|e| format!("无效的 ZIP 压缩包: {}", e))?;
-    for i in 0..zip.len() {
-        let file = zip.by_index(i).map_err(|e| format!("读取压缩包条目失败: {}", e))?;
-        if file.enclosed_name().is_none() {
-            return Err("压缩包包含不安全的文件路径 (Zip Slip)".to_string());
+    let file_count = tokio::task::spawn_blocking(move || bridge::extract_zip_bytes(&target_dir, &zip_bytes))
+        .await
+        .map_err(|e| format!("解压任务执行失败: {}", e))?
+        .map_err(|(_, msg)| msg)?;
+    Ok(json!({ "success": true, "fileCount": file_count }))
+}
+
+fn extract_zip_bytes_from_body(body: &tauri::ipc::InvokeBody) -> Result<Vec<u8>, String> {
+    match body {
+        tauri::ipc::InvokeBody::Raw(bytes) => Ok(bytes.clone()),
+        tauri::ipc::InvokeBody::Json(Value::Array(arr)) => {
+            let mut out = Vec::with_capacity(arr.len());
+            for item in arr {
+                let b = item
+                    .as_u64()
+                    .and_then(|n| u8::try_from(n).ok())
+                    .ok_or_else(|| "JSON 字节数组包含无效字节".to_string())?;
+                out.push(b);
+            }
+            Ok(out)
         }
+        tauri::ipc::InvokeBody::Json(Value::Object(map)) => {
+            let mut out = Vec::with_capacity(map.len());
+            for idx in 0..map.len() {
+                let b = map
+                    .get(&idx.to_string())
+                    .and_then(|v| v.as_u64())
+                    .and_then(|n| u8::try_from(n).ok())
+                    .ok_or_else(|| "JSON 字节对象包含无效字节".to_string())?;
+                out.push(b);
+            }
+            Ok(out)
+        }
+        tauri::ipc::InvokeBody::Json(_) => Err("预期原始二进制 ZIP 数据或字节数组".to_string()),
     }
-    let file_count = zip.len();
-    zip.extract(&target_dir).map_err(|e| format!("解压失败: {}", e))?;
+}
+
+#[tauri::command]
+fn probe_raw_ipc(request: tauri::ipc::Request<'_>) -> bool {
+    matches!(request.body(), tauri::ipc::InvokeBody::Raw(_))
+}
+
+#[tauri::command]
+async fn install_zip_raw(request: tauri::ipc::Request<'_>) -> Result<Value, String> {
+    let encoded_path = request
+        .headers()
+        .get("x-addons-path-encoded")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned)
+        .ok_or_else(|| "缺少 x-addons-path-encoded 请求头".to_string())?;
+
+    let addons_path = decode_percent_utf8(&encoded_path)?;
+    let target_dir = PathBuf::from(&addons_path);
+    if !target_dir.is_dir() {
+        return Err("目标目录不存在".to_string());
+    }
+
+    let batch_id = request
+        .headers()
+        .get("x-install-batch-id")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let zip_bytes = extract_zip_bytes_from_body(request.body())?;
+    drop(request);
+
+    let file_count = tokio::task::spawn_blocking(move || {
+        bridge::extract_zip_bytes_dedup(&target_dir, &zip_bytes, batch_id.as_deref())
+    })
+    .await
+    .map_err(|e| format!("解压任务执行失败: {}", e))?
+    .map_err(|(_, msg)| msg)?;
+
     Ok(json!({ "success": true, "fileCount": file_count }))
 }
 
@@ -103,8 +191,45 @@ pub fn run() {
             scan_addons,
             delete_addon,
             install_zip,
+            install_zip_raw,
+            probe_raw_ipc,
             open_folder,
         ])
         .run(tauri::generate_context!())
         .expect("error while building tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{decode_percent_utf8, extract_zip_bytes_from_body};
+    use serde_json::json;
+    use tauri::ipc::InvokeBody;
+
+    #[test]
+    fn decode_percent_utf8_handles_chinese_paths_and_invalid_inputs() {
+        let encoded = "C%3A%5CUsers%5C%E7%8E%A9%E5%AE%B6%5Cgames%5C%E7%BD%91%E7%BB%9C%E6%B8%B8%E6%88%8F%5CAddOns";
+        assert_eq!(
+            decode_percent_utf8(encoded).unwrap(),
+            "C:\\Users\\玩家\\games\\网络游戏\\AddOns"
+        );
+        assert!(decode_percent_utf8("%E4%B8").is_err());
+        assert!(decode_percent_utf8("abc%2").is_err());
+        assert!(decode_percent_utf8("abc%ZZ").is_err());
+    }
+
+    #[test]
+    fn extract_zip_bytes_from_body_accepts_raw_and_json_degraded_payloads() {
+        let raw = InvokeBody::Raw(vec![80, 75, 3, 4]);
+        assert_eq!(extract_zip_bytes_from_body(&raw).unwrap(), vec![80, 75, 3, 4]);
+
+        let json_arr = InvokeBody::Json(json!([80, 75, 5, 6]));
+        assert_eq!(extract_zip_bytes_from_body(&json_arr).unwrap(), vec![80, 75, 5, 6]);
+
+        let json_obj = InvokeBody::Json(json!({"0": 1, "1": 255}));
+        assert_eq!(extract_zip_bytes_from_body(&json_obj).unwrap(), vec![1, 255]);
+
+        assert!(extract_zip_bytes_from_body(&InvokeBody::Json(json!([256]))).is_err());
+        assert!(extract_zip_bytes_from_body(&InvokeBody::Json(json!(["bad"]))).is_err());
+        assert!(extract_zip_bytes_from_body(&InvokeBody::Json(json!("hello"))).is_err());
+    }
 }
