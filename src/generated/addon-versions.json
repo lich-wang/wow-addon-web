@@ -4,12 +4,12 @@
     "source": "https://edge.forgecdn.net/files/10022/794/Bagnon-12.1.16.zip"
   },
   "blackthornes-tradeskills": {
-    "version": "v1.64.0",
-    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.64.0/Blackthornes_TS-v1.64.0-forever.zip"
+    "version": "v1.66.0",
+    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.66.0/Blackthornes_TS-v1.66.0-forever.zip"
   },
   "dungeonsforever": {
-    "version": "v2.2.28",
-    "source": "https://edge.forgecdn.net/files/10081/802/DungeonsForever2.2.28.zip"
+    "version": "v2.2.31",
+    "source": "https://edge.forgecdn.net/files/10087/704/DungeonsForever2.2.31.zip"
   },
   "fogger": {
     "version": "v3.3.1",
@@ -28,16 +28,16 @@
     "source": "https://github.com/srhinos/LayerAnarchy/releases/download/v0.2.6/LayerAnarchy-v0.2.6-forever.zip"
   },
   "lueur": {
-    "version": "v2.2.0",
-    "source": "https://edge.forgecdn.net/files/10064/31/Lueur-2.2.0.zip"
+    "version": "v2.2.1",
+    "source": "https://edge.forgecdn.net/files/10084/248/Lueur-2.2.1.zip"
   },
   "openmap": {
     "version": "v0.8.17",
     "source": "/addons/openmap/parts.json"
   },
   "questie-forever": {
-    "version": "v12.18.0 + DB v1.1.10",
-    "source": "https://edge.forgecdn.net/files/9980/54/Questie-v12.18.0.zip + https://github.com/Questie/QuestieDB/releases/download/v1.1.10/QuestieDB-1.1.10-Forever.zip"
+    "version": "v12.18.0 + DB v1.1.11",
+    "source": "https://edge.forgecdn.net/files/9980/54/Questie-v12.18.0.zip + https://github.com/Questie/QuestieDB/releases/download/v1.1.11/QuestieDB-1.1.11-Forever.zip"
   },
   "sbf": {
     "version": "2026.12.01.1",
