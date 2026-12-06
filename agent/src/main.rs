@@ -361,6 +361,17 @@ fn scan_addons_dir(addons_path: &Path) -> Vec<AddonInfo> {
     addons
 }
 
+fn is_safe_folder_name(name: &str) -> bool {
+    if name.is_empty() || name.contains('/') || name.contains('\\') {
+        return false;
+    }
+    let mut comps = Path::new(name).components();
+    matches!(
+        (comps.next(), comps.next()),
+        (Some(std::path::Component::Normal(_)), None)
+    )
+}
+
 fn is_valid_loopback_origin(origin: &str, prefix: &str) -> bool {
     if origin == prefix {
         return true;
@@ -495,7 +506,7 @@ fn build_agent_router() -> Router {
         .route(
             "/api/delete",
             post(|Json(req): Json<DeleteRequest>| async move {
-                if req.folder_name.contains("..") || req.folder_name.contains('/') || req.folder_name.contains('\\') {
+                if !is_safe_folder_name(&req.folder_name) {
                     return (
                         StatusCode::BAD_REQUEST,
                         Json(serde_json::json!({ "error": "非法的插件目录名称" })),
@@ -734,5 +745,17 @@ mod tests {
         assert!(probe_resp.starts_with("HTTP/1.1 400"));
 
         handle.abort();
+    }
+
+    #[test]
+    fn safe_folder_name_allows_internal_dots_and_blocks_traversal() {
+        assert!(is_safe_folder_name("OpenMap"));
+        assert!(is_safe_folder_name("Addon..backup"));
+        assert!(!is_safe_folder_name(""));
+        assert!(!is_safe_folder_name("."));
+        assert!(!is_safe_folder_name(".."));
+        assert!(!is_safe_folder_name("a/b"));
+        assert!(!is_safe_folder_name("a\\b"));
+        assert!(!is_safe_folder_name("../escape"));
     }
 }

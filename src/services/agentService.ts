@@ -753,17 +753,10 @@ export async function agentInstallZip(
         const plan = planZipBatches(zipBytes, maxBatchBytes, maxSingleRequestBytes);
         if (plan && plan.batches.length > 1) {
           let totalFileCount = 0;
-          let switchedToTauriIpc = false;
           for (let i = 0; i < plan.batches.length; i++) {
             const batch = plan.batches[i];
             options.onBatchProgress?.(i + 1, plan.batches.length, batch.estimatedBytes);
             const batchBytes = buildZipBatch(zipBytes, batch);
-            if (switchedToTauriIpc) {
-              totalFileCount += await installZipViaTauriJsonIpc(addonsPath, batchBytes, {
-                maxBatchBytes: options.maxBatchBytes,
-              });
-              continue;
-            }
             try {
               const batchBlob = new Blob([batchBytes], { type: 'application/zip' });
               totalFileCount += await postZipToAgent(addonsPath, batchBlob, isAsciiOnly);
@@ -771,19 +764,11 @@ export async function agentInstallZip(
               if (!(err instanceof BridgeNetworkError)) {
                 throw err;
               }
-              const stillReachable = await isAgentBridgeReachable(800);
-              if (stillReachable) {
-                throw new Error(
-                  '上传安装包到本地桥接服务时连接中断，后台可能仍在解压，请稍候数秒后重试或升级至最新版桌面客户端。'
-                );
-              }
-              if (i === 0) {
-                return installZipViaTauriJsonIpc(addonsPath, zipBytes, options);
-              }
-              switchedToTauriIpc = true;
-              totalFileCount += await installZipViaTauriJsonIpc(addonsPath, batchBytes, {
-                maxBatchBytes: options.maxBatchBytes,
-              });
+              // 真实 HTTP 上传已发出后，即使 ping 超时也无法保证服务端/agent 的阻塞解压已结束；
+              // 同一次调用内绝不回退无锁旧版 install_zip，避免并发写花 AddOns 目录。
+              throw new Error(
+                '上传安装包到本地桥接服务时连接中断，后台可能仍在解压，请稍候数秒后重试或升级至最新版桌面客户端。'
+              );
             }
           }
           return totalFileCount;
@@ -796,14 +781,9 @@ export async function agentInstallZip(
         if (!(err instanceof BridgeNetworkError)) {
           throw err;
         }
-        const stillReachable = await isAgentBridgeReachable(800);
-        if (stillReachable) {
-          throw new Error(
-            '上传安装包到本地桥接服务时连接中断，后台可能仍在解压，请稍候数秒后重试或升级至最新版桌面客户端。'
-          );
-        }
-        const zipBytes = await toUint8Array(zipData);
-        return installZipViaTauriJsonIpc(addonsPath, zipBytes, options);
+        throw new Error(
+          '上传安装包到本地桥接服务时连接中断，后台可能仍在解压，请稍候数秒后重试或升级至最新版桌面客户端。'
+        );
       }
     }
 

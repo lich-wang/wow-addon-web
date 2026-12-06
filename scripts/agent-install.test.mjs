@@ -270,7 +270,7 @@ test('旧版桌面端 ping 成功但 POST /api/install-zip 预检被 PNA 拦截�
   assertExtractedMatches(extracted, originalFiles);
 });
 
-test('旧版桌面端 HTTP 分批上传中途因 bridge 进程退出断连时，确认不可达后切换 Tauri IPC 完成安装', async () => {
+test('旧版桌面端 HTTP 分批上传中途断连（即使随后 ping 不通）也不得在同一次调用内无锁并发回退 IPC；用户重试且桥接不可达后才走 IPC 完成', async () => {
   const { zipBytes, originalFiles } = await buildSampleAddonZip(8, 5000);
   const extracted = new Map();
   const batchEntryNamesLog = [];
@@ -318,6 +318,9 @@ test('旧版桌面端 HTTP 分批上传中途因 bridge 进程退出断连时，
       );
     }
     if (isPreflightInstallProbe(url, init)) {
+      if (bridgeDead) {
+        throw new TypeError('Failed to fetch');
+      }
       return new Response(JSON.stringify({ error: 'Missing path parameter' }), {
         status: 400,
         headers: { 'Content-Type': 'application/json' },
@@ -339,17 +342,34 @@ test('旧版桌面端 HTTP 分批上传中途因 bridge 进程退出断连时，
     throw new Error(`unexpected fetch: ${url}`);
   };
 
+  await assert.rejects(
+    () =>
+      agentInstallZip('C:\\Games\\WoW\\_forever_\\Interface\\AddOns', zipBytes, {
+        maxBatchBytes: 14000,
+      }),
+    /后台可能仍在解压/
+  );
+  assert.equal(httpInstallCount, 2, '第 1 批成功，第 2 批断连后不应继续打 HTTP');
+  assert.equal(ipcInstallCount, 0, '同一次调用内绝不回退无锁 legacy IPC');
+
+  // 随后用户重试时，前置探测确认 bridge 不可达且未发起新的 HTTP 上传，再安全走 IPC 兜底
+  const retryExtracted = new Map();
+  const retryBatchLog = [];
+  extracted.clear();
+  batchEntryNamesLog.length = 0;
+
   const totalCount = await agentInstallZip(
     'C:\\Games\\WoW\\_forever_\\Interface\\AddOns',
     zipBytes,
     { maxBatchBytes: 14000 }
   );
+  for (const [k, v] of extracted) retryExtracted.set(k, v);
+  retryBatchLog.push(...batchEntryNamesLog);
 
-  assert.equal(httpInstallCount, 2, '第 1 批成功，第 2 批断连后不应继续打 HTTP');
-  assert.ok(ipcInstallCount >= 2, '剩余批次应当全部通过 Tauri IPC 完成');
+  assert.ok(ipcInstallCount >= 2);
   assert.equal(totalCount, originalFiles.size);
-  assertTocsOnlyInFinalBatch(batchEntryNamesLog);
-  assertExtractedMatches(extracted, originalFiles);
+  assertTocsOnlyInFinalBatch(retryBatchLog);
+  assertExtractedMatches(retryExtracted, originalFiles);
 });
 
 test('旧版桌面端上传连接中断但 bridge 仍存活时，拒绝无锁并发回退 IPC 以防止目录写花', async () => {
