@@ -618,24 +618,21 @@ async function installZipViaTauriRawIpc(
 
   if (zipBytes.byteLength > maxBatchBytes || zipBytes.byteLength > hardLimit) {
     const plan = planZipBatches(zipBytes, maxBatchBytes, hardLimit);
-    if (plan) {
-      if (plan.batches.length > 1) {
-        let totalFileCount = 0;
-        for (let i = 0; i < plan.batches.length; i++) {
-          const batch = plan.batches[i];
-          options.onBatchProgress?.(i + 1, plan.batches.length, batch.estimatedBytes);
-          await yieldToUi();
-          const batchBytes = buildZipBatch(zipBytes, batch);
-          totalFileCount += await invokeTauriRawInstallZip(addonsPath, batchBytes);
+    if (plan && plan.batches.length > 0) {
+      let totalFileCount = 0;
+      for (let i = 0; i < plan.batches.length; i++) {
+        const batch = plan.batches[i];
+        const batchBytes = buildZipBatch(zipBytes, batch);
+        if (batchBytes.byteLength > hardLimit) {
+          throw new Error('当前安装包超过桌面端单次请求硬上限，且无法拆分，无法安装。');
         }
-        return totalFileCount;
+        if (plan.batches.length > 1) {
+          options.onBatchProgress?.(i + 1, plan.batches.length, batchBytes.byteLength);
+          await yieldToUi();
+        }
+        totalFileCount += await invokeTauriRawInstallZip(addonsPath, batchBytes);
       }
-
-      // plan.batches.length <= 1（含已确认不可再拆分的单个超大条目在 (maxBatchBytes, hardLimit] 之间）
-      if (zipBytes.byteLength > hardLimit) {
-        throw new Error('当前安装包超过桌面端单次请求硬上限，且无法拆分，无法安装。');
-      }
-      return invokeTauriRawInstallZip(addonsPath, zipBytes);
+      return totalFileCount;
     }
 
     // plan === null（如 ZIP64 或损坏压缩包，无法按条目规划）

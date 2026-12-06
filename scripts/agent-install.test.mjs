@@ -539,6 +539,114 @@ test('新版桌面端 Raw IPC 遇到无法拆分的超限 ZIP64 整包时，在�
   assert.equal(rawCalled, true, '未显式指定 maxBatchBytes 且未超 hardLimit 时应允许通过 install_zip_raw 发送');
 });
 
+test('旧版 JSON IPC 遇到后续批次含加密条目的 ZIP 时，在发送首批前直接拒绝，绝不覆盖本地文件', async () => {
+  const { zipBytes } = await buildSampleAddonZip(4, 3000);
+  const encryptedZip = new Uint8Array(zipBytes);
+  const view = new DataView(encryptedZip.buffer);
+  const eocdPos = encryptedZip.byteLength - 22;
+  const cdOffset = view.getUint32(eocdPos + 16, true);
+  const cd1Size =
+    46 +
+    view.getUint16(cdOffset + 28, true) +
+    view.getUint16(cdOffset + 30, true) +
+    view.getUint16(cdOffset + 32, true);
+  const cd2 = cdOffset + cd1Size;
+  assert.equal(view.getUint32(cd2, true), 0x02014b50);
+  view.setUint16(cd2 + 8, view.getUint16(cd2 + 8, true) | 0x0001, true);
+
+  let installZipCalled = false;
+  globalThis.window = {
+    __TAURI_INTERNALS__: {
+      async invoke(cmd) {
+        if (cmd === 'ping') {
+          return {
+            status: 'ok',
+            version: '1.0.9',
+            maxBodyBytes: 256 * 1024 * 1024,
+            platform: 'windows',
+            installations: [],
+          };
+        }
+        if (cmd === 'install_zip') {
+          installZipCalled = true;
+          return { success: true, fileCount: 1 };
+        }
+        throw new Error(`unexpected cmd: ${cmd}`);
+      },
+    },
+  };
+
+  await assert.rejects(
+    () =>
+      agentInstallZip('C:\\Games\\WoW\\_forever_\\Interface\\AddOns', encryptedZip, {
+        maxBatchBytes: 6000,
+      }),
+    /加密条目/
+  );
+  assert.equal(installZipCalled, false, '发现加密条目时不应发出任何 install_zip 批次');
+});
+
+test('新版桌面端 Raw IPC 在规划生成唯一批次时发送重建后的批次而非带归档注释的原包', async () => {
+  const zip = new JSZip();
+  zip.file('Small/a.lua', 'print(1)\n', { compression: 'STORE' });
+  zip.file('Small/Small.toc', '## Version: 1.0\n', { compression: 'STORE' });
+  const largeCommentZip = await zip.generateAsync({
+    type: 'uint8array',
+    compression: 'STORE',
+    comment: 'C'.repeat(10000),
+  });
+  assert.ok(largeCommentZip.byteLength > 10000);
+
+  const rawPayloads = [];
+  const extracted = new Map();
+  const batchEntryNamesLog = [];
+  globalThis.window = {
+    __TAURI_INTERNALS__: {
+      async invoke(cmd, args) {
+        if (cmd === 'ping') {
+          return {
+            status: 'ok',
+            version: '1.0.10',
+            maxBodyBytes: 256 * 1024 * 1024,
+            supportsRawInstallZip: true,
+            platform: 'windows',
+            installations: [],
+          };
+        }
+        if (cmd === 'probe_raw_ipc') {
+          return true;
+        }
+        if (cmd === 'install_zip_raw') {
+          rawPayloads.push(args.byteLength);
+          const count = await extractEntriesInto(args, extracted, batchEntryNamesLog);
+          return { success: true, fileCount: count };
+        }
+        throw new Error(`unexpected cmd: ${cmd}`);
+      },
+    },
+  };
+
+  const count1 = await agentInstallZip(
+    'C:\\Games\\WoW\\_forever_\\Interface\\AddOns',
+    largeCommentZip,
+    { maxBatchBytes: 6000, maxSingleRequestBytes: 32000 }
+  );
+  assert.equal(count1, 2);
+  assert.equal(rawPayloads.length, 1);
+  assert.ok(rawPayloads[0] <= 6000, `应发送重建后 <= 6000 B 的单批，实际为 ${rawPayloads[0]} B`);
+  assert.deepEqual([...extracted.keys()].sort(), ['Small/Small.toc', 'Small/a.lua']);
+
+  extracted.clear();
+  const count2 = await agentInstallZip(
+    'C:\\Games\\WoW\\_forever_\\Interface\\AddOns',
+    largeCommentZip,
+    { maxBatchBytes: 6000, maxSingleRequestBytes: 6000 }
+  );
+  assert.equal(count2, 2);
+  assert.equal(rawPayloads.length, 2);
+  assert.ok(rawPayloads[1] <= 6000, `应按重建后大小校验 hardLimit 并成功发送，实际为 ${rawPayloads[1]} B`);
+});
+
 test('纯浏览器环境连接本地助手时按批次上传且 .toc 置于末批', async () => {
   const { zipBytes, originalFiles } = await buildSampleAddonZip(8, 5000);
   const extracted = new Map();

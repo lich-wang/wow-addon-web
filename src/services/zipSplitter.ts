@@ -25,6 +25,8 @@ const MAX_BATCH_ENTRIES = 0xffff - 1;
 const CD_FIXED_SIZE = 46;
 const LFH_FIXED_SIZE = 30;
 const DATA_DESCRIPTOR_FLAG = 0x08;
+const ENCRYPTED_FLAGS_MASK = 0x0001 | 0x0040;
+const AES_COMPRESSION_METHOD = 99;
 
 export interface ZipEntrySlice {
   fileName: string;
@@ -118,6 +120,7 @@ export function planZipBatches(
   const decoder = new TextDecoder('utf-8');
   const regularEntries: ZipEntrySlice[] = [];
   const tocEntries: ZipEntrySlice[] = [];
+  let firstEncryptedFileName: string | null = null;
 
   let cursor = cdOffset;
   for (let i = 0; i < totalEntries; i++) {
@@ -158,6 +161,18 @@ export function planZipBatches(
     }
 
     const fileName = decoder.decode(zipBytes.subarray(cursor + CD_FIXED_SIZE, cursor + CD_FIXED_SIZE + nameLen));
+    const cdMethod = view.getUint16(cursor + 10, true);
+    const lfhFlags = view.getUint16(localHeaderOffset + 6, true);
+    const lfhMethod = view.getUint16(localHeaderOffset + 8, true);
+    if (
+      firstEncryptedFileName === null &&
+      (((flags | lfhFlags) & ENCRYPTED_FLAGS_MASK) !== 0 ||
+        cdMethod === AES_COMPRESSION_METHOD ||
+        lfhMethod === AES_COMPRESSION_METHOD)
+    ) {
+      firstEncryptedFileName = fileName;
+    }
+
     const slice: ZipEntrySlice = {
       fileName,
       isToc: /\.toc$/i.test(fileName),
@@ -181,6 +196,12 @@ export function planZipBatches(
 
   if (cursor !== cdEnd) {
     return null;
+  }
+
+  if (firstEncryptedFileName !== null) {
+    throw new Error(
+      `安装包包含加密条目 "${firstEncryptedFileName}"，不支持安装需要密码的 ZIP 压缩包。`
+    );
   }
 
   const hasHardLimit =

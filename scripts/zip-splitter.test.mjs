@@ -294,3 +294,27 @@ test('planZipBatches 在多个 .toc 总和超过单批上限时直接抛错拒�
     /无法合并在同一末批中原子更新/
   );
 });
+
+test('planZipBatches 在后续条目存在加密标志位时直接抛错拒绝拆分', async () => {
+  const zip = new JSZip();
+  zip.file('Enc/plain.lua', 'print("ok")\n', { compression: 'STORE' });
+  zip.file('Enc/secret.bin', makeBytes(2000, 9), { compression: 'STORE' });
+  zip.file('Enc/Enc.toc', '## Version: 1.0\n', { compression: 'STORE' });
+  const rawZip = await zip.generateAsync({ type: 'uint8array', compression: 'STORE' });
+
+  const patchedZip = new Uint8Array(rawZip);
+  const view = new DataView(patchedZip.buffer);
+  const eocdPos = patchedZip.byteLength - 22;
+  const cdOffset = view.getUint32(eocdPos + 16, true);
+  // 跳过第一个条目，将第二个条目的 Central Directory 通用位标志置入加密 bit 0
+  const cd1Size =
+    46 +
+    view.getUint16(cdOffset + 28, true) +
+    view.getUint16(cdOffset + 30, true) +
+    view.getUint16(cdOffset + 32, true);
+  const cd2 = cdOffset + cd1Size;
+  assert.equal(view.getUint32(cd2, true), 0x02014b50);
+  view.setUint16(cd2 + 8, view.getUint16(cd2 + 8, true) | 0x0001, true);
+
+  assert.throws(() => planZipBatches(patchedZip, 1500, 10000), /加密条目/);
+});
