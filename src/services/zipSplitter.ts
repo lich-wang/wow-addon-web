@@ -29,8 +29,11 @@ const UTF8_FLAG = 0x0800;
 const ENCRYPTED_FLAGS_MASK = 0x0001 | 0x0040;
 const AES_COMPRESSION_METHOD = 99;
 const ZIP64_EXTRA_ID = 0x0001;
+const NTFS_EXTRA_ID = 0x000a;
+const EXTENDED_TIMESTAMP_EXTRA_ID = 0x5455;
 const UNICODE_PATH_EXTRA_ID = 0x7075;
 const UNICODE_COMMENT_EXTRA_ID = 0x6375;
+const AES_EXTRA_ID = 0x9901;
 const SUPPORTED_COMPRESSION_METHODS = new Set([0, 8]); // STORE & DEFLATE
 
 // 与 Rust zip 2.6.1 `src/cp437.rs` 逐码点一致的高字节映射表（0x80..0xff）
@@ -166,6 +169,7 @@ function inspectUnicodeExtraFields(
   };
 
   const view = new DataView(extraBytes.buffer, extraBytes.byteOffset, extraBytes.byteLength);
+  const isCentralDirectory = rawCommentBytes !== null;
   let offset = 0;
   let pathFieldCount = 0;
   let commentFieldCount = 0;
@@ -173,7 +177,7 @@ function inspectUnicodeExtraFields(
     const headerId = view.getUint16(offset, true);
     const dataSize = view.getUint16(offset + 2, true);
     const isPath = headerId === UNICODE_PATH_EXTRA_ID;
-    const isComment = headerId === UNICODE_COMMENT_EXTRA_ID && rawCommentBytes !== null;
+    const isComment = headerId === UNICODE_COMMENT_EXTRA_ID && isCentralDirectory;
     const fieldLabel = isPath
       ? 'Info-ZIP Unicode Path (0x7075)'
       : 'Info-ZIP Unicode Comment (0x6375)';
@@ -181,6 +185,12 @@ function inspectUnicodeExtraFields(
     if (offset + 4 + dataSize > extraBytes.byteLength) {
       if (isPath || isComment) {
         recordInvalid(`${fieldLabel} 扩展字段被截断`);
+      } else if (isCentralDirectory && headerId === EXTENDED_TIMESTAMP_EXTRA_ID) {
+        recordInvalid('Extended Timestamp (0x5455) 扩展字段被截断');
+      } else if (isCentralDirectory && headerId === NTFS_EXTRA_ID) {
+        recordInvalid('NTFS (0x000a) 扩展字段被截断');
+      } else if (isCentralDirectory && headerId === AES_EXTRA_ID) {
+        recordInvalid('AES (0x9901) 加密扩展字段不受支持');
       }
       break;
     }
@@ -213,6 +223,33 @@ function inspectUnicodeExtraFields(
           }
         }
       }
+    } else if (isCentralDirectory && headerId === EXTENDED_TIMESTAMP_EXTRA_ID) {
+      if (dataSize < 1) {
+        recordInvalid('Extended Timestamp (0x5455) 扩展字段长度异常');
+      } else {
+        const tsFlags = extraBytes[offset + 4];
+        let setBits = 0;
+        for (let b = tsFlags; b !== 0; b &= b - 1) {
+          setBits++;
+        }
+        if (dataSize !== 5 && dataSize !== 1 + 4 * setBits) {
+          recordInvalid('Extended Timestamp (0x5455) 扩展字段长度与标志位不匹配');
+        } else if ((tsFlags & 0xf8) !== 0) {
+          recordInvalid('Extended Timestamp (0x5455) 扩展字段包含不支持的时间戳标志位');
+        }
+      }
+    } else if (isCentralDirectory && headerId === NTFS_EXTRA_ID) {
+      if (dataSize !== 32) {
+        recordInvalid('NTFS (0x000a) 扩展字段长度不受支持');
+      } else {
+        const tag = view.getUint16(offset + 8, true);
+        const attrSize = view.getUint16(offset + 10, true);
+        if (tag !== 0x0001 || attrSize !== 24) {
+          recordInvalid('NTFS (0x000a) 扩展字段属性格式不受支持');
+        }
+      }
+    } else if (isCentralDirectory && headerId === AES_EXTRA_ID) {
+      recordInvalid('AES (0x9901) 加密扩展字段不受支持');
     }
     offset += 4 + dataSize;
   }

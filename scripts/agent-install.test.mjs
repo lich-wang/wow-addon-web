@@ -559,14 +559,19 @@ test('旧版 JSON IPC 遇到后续批次含加密条目的 ZIP 时，在发送�
   const view = new DataView(encryptedZip.buffer);
   const eocdPos = encryptedZip.byteLength - 22;
   const cdOffset = view.getUint32(eocdPos + 16, true);
-  const cd1Size =
-    46 +
-    view.getUint16(cdOffset + 28, true) +
-    view.getUint16(cdOffset + 30, true) +
-    view.getUint16(cdOffset + 32, true);
-  const cd2 = cdOffset + cd1Size;
-  assert.equal(view.getUint32(cd2, true), 0x02014b50);
-  view.setUint16(cd2 + 8, view.getUint16(cd2 + 8, true) | 0x0001, true);
+  const cdTarget = (() => {
+    const decoder = new TextDecoder();
+    for (let cursor = cdOffset; view.getUint32(cursor, true) === 0x02014b50; ) {
+      const nameLen = view.getUint16(cursor + 28, true);
+      const extraLen = view.getUint16(cursor + 30, true);
+      const commentLen = view.getUint16(cursor + 32, true);
+      const name = decoder.decode(encryptedZip.subarray(cursor + 46, cursor + 46 + nameLen));
+      if (name === 'OpenMap/Media/Textures/tile_2.tga') return cursor;
+      cursor += 46 + nameLen + extraLen + commentLen;
+    }
+    throw new Error('未找到 OpenMap/Media/Textures/tile_2.tga 的中央目录记录');
+  })();
+  view.setUint16(cdTarget + 8, view.getUint16(cdTarget + 8, true) | 0x0001, true);
 
   let installZipCalled = false;
   globalThis.window = {
@@ -788,6 +793,7 @@ function injectCdUnicodePaths(rawZipBytes, targetEntryName, specs) {
       const rawComment = specs.rawCommentOverride ?? commentBytes;
       const flagsMaskAnd = specs.flagsMaskAnd ?? 0xffff;
       const tlvs = specs.map((spec) => {
+        if (spec.rawTlv) return spec.rawTlv;
         const crcInput = spec.headerId === 0x6375 ? rawComment : nameBytes;
         return buildUnicodePathTlv(crcInput, spec.unicodePath, spec);
       });
@@ -866,6 +872,30 @@ test('后续批次原始名合法但 Info-ZIP 0x7075 扩展字段异常或含逃
         { rawCommentOverride: new Uint8Array([0x82]), flagsMaskAnd: ~0x0800 }
       ),
       pattern: /0x6375.*CRC/,
+    },
+    {
+      label: '长度与标志不匹配的 0x5455 扩展时间戳',
+      specs: [
+        {
+          rawTlv: new Uint8Array([
+            0x55, 0x54, 0x09, 0x00, 0x01,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+          ]),
+        },
+      ],
+      pattern: /0x5455/,
+    },
+    {
+      label: '长度异常的 0x000a NTFS 扩展字段',
+      specs: [
+        {
+          rawTlv: new Uint8Array([
+            0x0a, 0x00, 0x04, 0x00,
+            0x00, 0x00, 0x00, 0x00,
+          ]),
+        },
+      ],
+      pattern: /0x000a/,
     },
   ];
 

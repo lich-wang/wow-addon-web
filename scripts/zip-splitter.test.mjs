@@ -306,15 +306,20 @@ test('planZipBatches 在后续条目存在加密标志位时直接抛错拒绝�
   const view = new DataView(patchedZip.buffer);
   const eocdPos = patchedZip.byteLength - 22;
   const cdOffset = view.getUint32(eocdPos + 16, true);
-  // 跳过第一个条目，将第二个条目的 Central Directory 通用位标志置入加密 bit 0
-  const cd1Size =
-    46 +
-    view.getUint16(cdOffset + 28, true) +
-    view.getUint16(cdOffset + 30, true) +
-    view.getUint16(cdOffset + 32, true);
-  const cd2 = cdOffset + cd1Size;
-  assert.equal(view.getUint32(cd2, true), 0x02014b50);
-  view.setUint16(cd2 + 8, view.getUint16(cd2 + 8, true) | 0x0001, true);
+  // 按名称定位 Enc/secret.bin（确保位于后续普通批次），置入加密 bit 0
+  const cdSecret = (() => {
+    const decoder = new TextDecoder();
+    for (let cursor = cdOffset; view.getUint32(cursor, true) === 0x02014b50; ) {
+      const nameLen = view.getUint16(cursor + 28, true);
+      const extraLen = view.getUint16(cursor + 30, true);
+      const commentLen = view.getUint16(cursor + 32, true);
+      const name = decoder.decode(patchedZip.subarray(cursor + 46, cursor + 46 + nameLen));
+      if (name === 'Enc/secret.bin') return cursor;
+      cursor += 46 + nameLen + extraLen + commentLen;
+    }
+    throw new Error('未找到 Enc/secret.bin 的中央目录记录');
+  })();
+  view.setUint16(cdSecret + 8, view.getUint16(cdSecret + 8, true) | 0x0001, true);
 
   assert.throws(() => planZipBatches(patchedZip, 1500, 10000), /加密条目/);
 });
@@ -770,4 +775,83 @@ test('planZipBatches 对非 ASCII 注释（CP437 与 UTF-8 bit）按 Rust zip �
     extraTlvs: [buildUnicodePathTlv(utf8LossyReplacementBytes, 'UTF8有损备注', { headerId: 0x6375 })],
   });
   assert.ok(planZipBatches(utf8LossyValidZip, 2300, 10000));
+});
+
+function buildExtendedTimestampTlv(flags, timestamps) {
+  const buf = new Uint8Array(4 + 1 + timestamps.length * 4);
+  const v = new DataView(buf.buffer);
+  v.setUint16(0, 0x5455, true);
+  v.setUint16(2, 1 + timestamps.length * 4, true);
+  buf[4] = flags;
+  timestamps.forEach((ts, idx) => v.setUint32(5 + idx * 4, ts, true));
+  return buf;
+}
+
+function buildNtfsTlv({ dataSize = 32, tag = 0x0001, attrSize = 24 } = {}) {
+  const buf = new Uint8Array(4 + dataSize);
+  const v = new DataView(buf.buffer);
+  v.setUint16(0, 0x000a, true);
+  v.setUint16(2, dataSize, true);
+  if (dataSize >= 8) {
+    v.setUint16(8, tag, true);
+    v.setUint16(10, attrSize, true);
+  }
+  return buf;
+}
+
+test('planZipBatches 预检中央目录 0x5455 扩展时间戳与 0x000a NTFS 字段：合法保留，异常直接拒绝', async () => {
+  const z = new JSZip();
+  z.file('Ts/partA.bin', makeBytes(2200, 3), { compression: 'STORE', createFolders: false });
+  z.file('Ts/partB.bin', makeBytes(2200, 4), { compression: 'STORE', createFolders: false });
+  z.file('Ts/Ts.toc', '## Version: 1.0\n', { compression: 'STORE', createFolders: false });
+  const baseZip = await z.generateAsync({ type: 'uint8array', compression: 'STORE' });
+
+  // 1) 合法 CD 0x5455 (len=5, flags=0x03, 仅 mtime) 与完整 form (len=9, flags=0x03, mtime+atime) 及 NTFS 32B 应保留并正常分批
+  const validCd5Zip = patchCdEntryWithCommentAndExtra(baseZip, 'Ts/partB.bin', {
+    extraTlvs: [buildExtendedTimestampTlv(0x03, [1700000000])],
+  });
+  const plan5 = planZipBatches(validCd5Zip, 2500, 10000);
+  assert.ok(plan5 && plan5.batches.length >= 2);
+  for (const batch of plan5.batches) {
+    await JSZip.loadAsync(buildZipBatch(validCd5Zip, batch), { checkCRC32: true });
+  }
+
+  const validFullZip = patchCdEntryWithCommentAndExtra(baseZip, 'Ts/partB.bin', {
+    extraTlvs: [
+      buildExtendedTimestampTlv(0x03, [1700000000, 1700000100]),
+      buildNtfsTlv(),
+    ],
+  });
+  const planFull = planZipBatches(validFullZip, 2500, 10000);
+  assert.ok(planFull && planFull.batches.length >= 2);
+  for (const batch of planFull.batches) {
+    await JSZip.loadAsync(buildZipBatch(validFullZip, batch), { checkCRC32: true });
+  }
+
+  // 2) 长度与标志位不匹配 (dataSize=9, flags=0x01) / 不支持标志位 (flags=0x08) / 长度 0 均在规划阶段拒绝
+  const mismatchTsZip = patchCdEntryWithCommentAndExtra(baseZip, 'Ts/partB.bin', {
+    extraTlvs: [buildExtendedTimestampTlv(0x01, [1700000000, 1700000100])],
+  });
+  assert.throws(() => planZipBatches(mismatchTsZip, 2500, 10000), /0x5455/);
+
+  const badFlagsTsZip = patchCdEntryWithCommentAndExtra(baseZip, 'Ts/partB.bin', {
+    extraTlvs: [buildExtendedTimestampTlv(0x08, [1700000000])],
+  });
+  assert.throws(() => planZipBatches(badFlagsTsZip, 2500, 10000), /0x5455/);
+
+  const emptyTsZip = patchCdEntryWithCommentAndExtra(baseZip, 'Ts/partB.bin', {
+    extraTlvs: [new Uint8Array([0x55, 0x54, 0x00, 0x00])],
+  });
+  assert.throws(() => planZipBatches(emptyTsZip, 2500, 10000), /0x5455/);
+
+  // 3) 异常 NTFS (len=16 或 tag=0x0002) 应在规划阶段拒绝
+  const badLenNtfsZip = patchCdEntryWithCommentAndExtra(baseZip, 'Ts/partB.bin', {
+    extraTlvs: [buildNtfsTlv({ dataSize: 16 })],
+  });
+  assert.throws(() => planZipBatches(badLenNtfsZip, 2500, 10000), /0x000a/);
+
+  const badTagNtfsZip = patchCdEntryWithCommentAndExtra(baseZip, 'Ts/partB.bin', {
+    extraTlvs: [buildNtfsTlv({ dataSize: 32, tag: 0x0002, attrSize: 24 })],
+  });
+  assert.throws(() => planZipBatches(badTagNtfsZip, 2500, 10000), /0x000a/);
 });
