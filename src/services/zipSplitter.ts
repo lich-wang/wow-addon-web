@@ -118,22 +118,29 @@ function inspectUnicodePathExtraFields(
   return { effectiveName, allNames, invalidReason };
 }
 
-function isSafeZipEntryPath(fileName: string): boolean {
-  if (!fileName || fileName.includes('\0')) return false;
-  if (fileName.startsWith('/') || fileName.startsWith('\\')) return false;
-  if (/^[A-Za-z]:/.test(fileName)) return false;
+function normalizeSafeZipEntryPath(fileName: string): string | null {
+  if (!fileName || fileName.includes('\0')) return null;
+  if (fileName.startsWith('/') || fileName.startsWith('\\')) return null;
+  if (/^[A-Za-z]:/.test(fileName)) return null;
   const segments = fileName.split(/[\\/]/);
-  let depth = 0;
+  const stack: string[] = [];
   for (const seg of segments) {
     if (seg === '' || seg === '.') continue;
     if (seg === '..') {
-      if (depth === 0) return false;
-      depth -= 1;
+      if (stack.length === 0) return null;
+      stack.pop();
       continue;
     }
-    depth += 1;
+    stack.push(seg);
   }
-  return true;
+  return stack.join('/');
+}
+
+function isTocEntryPath(normalizedPath: string): boolean {
+  if (!normalizedPath) return false;
+  // 兼容 Windows Win32 路径规范化：落盘时会剥离末尾空格与句点（如 "Addon/Addon.toc " -> "Addon/Addon.toc"）
+  const winNormalized = normalizedPath.replace(/[ .]+$/, '');
+  return /\.toc$/i.test(winNormalized);
 }
 
 export interface ZipEntrySlice {
@@ -334,16 +341,17 @@ export function planZipBatches(
         ...lfhUnicode.allNames,
       ];
       for (const candidate of candidates) {
-        if (!isSafeZipEntryPath(candidate)) {
+        if (normalizeSafeZipEntryPath(candidate) === null) {
           firstUnsafePath = candidate;
           break;
         }
       }
     }
 
+    const normalizedFileName = normalizeSafeZipEntryPath(fileName) ?? '';
     const slice: ZipEntrySlice = {
       fileName,
-      isToc: /\.toc$/i.test(fileName),
+      isToc: isTocEntryPath(normalizedFileName),
       localHeaderOffset,
       lfhSize,
       compressedSize,

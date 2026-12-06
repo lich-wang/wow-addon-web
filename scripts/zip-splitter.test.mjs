@@ -503,3 +503,27 @@ test('planZipBatches 预检并正确解析 Info-ZIP Unicode Path (0x7075) 扩展
   ]);
   assert.throws(() => planZipBatches(dupUnicodeZip, 1000, 10000), /0x7075.*重复/);
 });
+
+test('planZipBatches 按规范化及 Windows 落盘名称识别 .toc（含末尾 /. 与尾随空格）并统一置于末批', async () => {
+  const z = new JSZip();
+  z.file('Addon/partA.bin', makeBytes(2500, 11), { compression: 'STORE', createFolders: false });
+  z.file('Addon/partB.bin', makeBytes(2500, 22), { compression: 'STORE', createFolders: false });
+  z.file('Addon/Normal.toc', '## Version: 1.0\n', { compression: 'STORE', createFolders: false });
+  z.file('Addon/DotSeg.toc/.', '## Version: 1.0\n', { compression: 'STORE', createFolders: false });
+  z.file('Addon/SpaceTrail.toc ', '## Version: 1.0\n', { compression: 'STORE', createFolders: false });
+  const zipBytes = await z.generateAsync({ type: 'uint8array', compression: 'STORE' });
+
+  const plan = planZipBatches(zipBytes, 2700, 10000);
+  assert.ok(plan);
+  assert.ok(plan.batches.length >= 3);
+  const tocVariants = ['Addon/DotSeg.toc/.', 'Addon/Normal.toc', 'Addon/SpaceTrail.toc '];
+  for (let i = 0; i < plan.batches.length - 1; i++) {
+    for (const entry of plan.batches[i].entries) {
+      assert.equal(tocVariants.includes(entry.fileName), false, `非末批不应包含 ${entry.fileName}`);
+    }
+  }
+  const finalNames = plan.batches[plan.batches.length - 1].entries
+    .map((e) => e.fileName)
+    .sort();
+  assert.deepEqual(finalNames, tocVariants);
+});

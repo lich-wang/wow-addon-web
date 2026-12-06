@@ -547,6 +547,16 @@ async function invokeTauriRawInstallZip(
   }
 }
 
+function resolvePositiveByteLimit(
+  value: number | undefined,
+  fallback: number,
+  cap?: number
+): number {
+  const effective =
+    value !== undefined && Number.isFinite(value) && value > 0 ? value : fallback;
+  return cap !== undefined ? Math.min(effective, cap) : effective;
+}
+
 /**
  * 旧版桌面端（无 install_zip_raw）的 JSON IPC 回退发送路径：
  * - 多条目普通批次严格控制在 `batchLimit`（默认 <= 4 MiB）内；
@@ -558,14 +568,16 @@ async function installZipViaTauriJsonIpc(
   zipBytes: Uint8Array,
   options: AgentInstallZipOptions = {}
 ): Promise<number> {
-  const batchLimit = Math.min(
-    options.maxBatchBytes ?? TAURI_JSON_IPC_BATCH_MAX_BYTES,
+  const batchLimit = resolvePositiveByteLimit(
+    options.maxBatchBytes,
+    TAURI_JSON_IPC_BATCH_MAX_BYTES,
     TAURI_JSON_IPC_BATCH_MAX_BYTES
   );
-  const hardLimit =
-    options.maxSingleRequestBytes !== undefined
-      ? Math.min(options.maxSingleRequestBytes, TAURI_JSON_IPC_HARD_LIMIT_BYTES)
-      : TAURI_JSON_IPC_HARD_LIMIT_BYTES;
+  const hardLimit = resolvePositiveByteLimit(
+    options.maxSingleRequestBytes,
+    TAURI_JSON_IPC_HARD_LIMIT_BYTES,
+    TAURI_JSON_IPC_HARD_LIMIT_BYTES
+  );
 
   const plan = planZipBatches(zipBytes, batchLimit, hardLimit);
   if (plan && plan.batches.length > 0) {
@@ -613,8 +625,17 @@ async function installZipViaTauriRawIpc(
   zipBytes: Uint8Array,
   options: AgentInstallZipOptions = {}
 ): Promise<number> {
-  const maxBatchBytes = options.maxBatchBytes ?? DEFAULT_ZIP_BATCH_MAX_BYTES;
-  const hardLimit = options.maxSingleRequestBytes ?? CURRENT_AGENT_BODY_LIMIT_BYTES;
+  const explicitMaxBatchBytes =
+    options.maxBatchBytes !== undefined &&
+    Number.isFinite(options.maxBatchBytes) &&
+    options.maxBatchBytes > 0
+      ? options.maxBatchBytes
+      : undefined;
+  const maxBatchBytes = explicitMaxBatchBytes ?? DEFAULT_ZIP_BATCH_MAX_BYTES;
+  const hardLimit = resolvePositiveByteLimit(
+    options.maxSingleRequestBytes,
+    CURRENT_AGENT_BODY_LIMIT_BYTES
+  );
 
   if (zipBytes.byteLength > maxBatchBytes || zipBytes.byteLength > hardLimit) {
     const plan = planZipBatches(zipBytes, maxBatchBytes, hardLimit);
@@ -639,7 +660,7 @@ async function installZipViaTauriRawIpc(
     if (zipBytes.byteLength > hardLimit) {
       throw new Error('当前安装包超过桌面端单次请求硬上限，且无法拆分，无法安装。');
     }
-    if (options.maxBatchBytes !== undefined && zipBytes.byteLength > options.maxBatchBytes) {
+    if (explicitMaxBatchBytes !== undefined && zipBytes.byteLength > explicitMaxBatchBytes) {
       throw new Error('当前安装包超过显式配置的批次上限，且无法拆分，无法安装。');
     }
   }
@@ -757,9 +778,18 @@ export async function agentInstallZip(
       return installZipViaTauriJsonIpc(addonsPath, zipBytes, options);
     }
 
-    const maxBatchBytes = options.maxBatchBytes ?? DEFAULT_ZIP_BATCH_MAX_BYTES;
+    const maxBatchBytes = resolvePositiveByteLimit(
+      options.maxBatchBytes,
+      DEFAULT_ZIP_BATCH_MAX_BYTES
+    );
+    const validExplicitMaxSingle =
+      options.maxSingleRequestBytes !== undefined &&
+      Number.isFinite(options.maxSingleRequestBytes) &&
+      options.maxSingleRequestBytes > 0
+        ? options.maxSingleRequestBytes
+        : undefined;
     const knownLimit =
-      options.maxSingleRequestBytes ??
+      validExplicitMaxSingle ??
       (lastAgentMeta ? resolveAgentBodyLimitBytes(lastAgentMeta) : undefined);
     const shouldProbeLimit =
       knownLimit === undefined &&

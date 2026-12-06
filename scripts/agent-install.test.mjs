@@ -989,3 +989,77 @@ test('纯浏览器环境在本地助手不可达时保留原有连接失败提�
     /无法连接到本地助手 \(127\.0\.0\.1:24642\)/
   );
 });
+
+function buildLargeSingleStoreZip(entryName, dataSize) {
+  const nameBytes = new TextEncoder().encode(entryName);
+  const lfhSize = 30 + nameBytes.byteLength;
+  const cdOffset = lfhSize + dataSize;
+  const cdSize = 46 + nameBytes.byteLength;
+  const eocdOffset = cdOffset + cdSize;
+  const buf = new Uint8Array(eocdOffset + 22);
+  const view = new DataView(buf.buffer);
+
+  // Local File Header
+  view.setUint32(0, 0x04034b50, true);
+  view.setUint16(4, 20, true);
+  view.setUint32(18, dataSize, true);
+  view.setUint32(22, dataSize, true);
+  view.setUint16(26, nameBytes.byteLength, true);
+  buf.set(nameBytes, 30);
+
+  // Central Directory Header
+  view.setUint32(cdOffset, 0x02014b50, true);
+  view.setUint16(cdOffset + 4, 20, true);
+  view.setUint16(cdOffset + 6, 20, true);
+  view.setUint32(cdOffset + 20, dataSize, true);
+  view.setUint32(cdOffset + 24, dataSize, true);
+  view.setUint16(cdOffset + 28, nameBytes.byteLength, true);
+  buf.set(nameBytes, cdOffset + 46);
+
+  // EOCD
+  view.setUint32(eocdOffset, 0x06054b50, true);
+  view.setUint16(eocdOffset + 8, 1, true);
+  view.setUint16(eocdOffset + 10, 1, true);
+  view.setUint32(eocdOffset + 12, cdSize, true);
+  view.setUint32(eocdOffset + 16, cdOffset, true);
+  return buf;
+}
+
+test('旧版 JSON IPC 传入 NaN、0 或负的 maxSingleRequestBytes 时不取消 32 MiB 硬上限，超限包零调用拒绝', async () => {
+  const over32MibZip = buildLargeSingleStoreZip('Big/only_big.bin', 33 * 1024 * 1024);
+
+  for (const invalidLimit of [Number.NaN, 0, -1024]) {
+    resetAgentStateForTests();
+    let installZipCalled = false;
+    globalThis.window = {
+      __TAURI_INTERNALS__: {
+        async invoke(cmd) {
+          if (cmd === 'ping') {
+            return {
+              status: 'ok',
+              version: '1.0.9',
+              maxBodyBytes: 256 * 1024 * 1024,
+              platform: 'windows',
+              installations: [],
+            };
+          }
+          if (cmd === 'install_zip') {
+            installZipCalled = true;
+            return { success: true, fileCount: 1 };
+          }
+          throw new Error(`unexpected cmd: ${cmd}`);
+        },
+      },
+    };
+
+    await assert.rejects(
+      () =>
+        agentInstallZip('C:\\Games\\WoW\\_forever_\\Interface\\AddOns', over32MibZip, {
+          maxSingleRequestBytes: invalidLimit,
+        }),
+      /单次请求上限/,
+      `invalidLimit=${String(invalidLimit)} 不应取消 32 MiB 硬上限`
+    );
+    assert.equal(installZipCalled, false, `invalidLimit=${String(invalidLimit)} 不应调用 install_zip`);
+  }
+});
