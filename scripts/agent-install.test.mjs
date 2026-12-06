@@ -462,6 +462,7 @@ test('新版桌面端 Raw IPC 遇到无法拆分的超限 ZIP64 整包时，在�
   view.setUint16(zip64Bytes.byteLength - 12, 0xffff, true);
 
   let rawCalled = false;
+  let rawCallCount = 0;
   globalThis.window = {
     __TAURI_INTERNALS__: {
       async invoke(cmd) {
@@ -480,6 +481,7 @@ test('新版桌面端 Raw IPC 遇到无法拆分的超限 ZIP64 整包时，在�
         }
         if (cmd === 'install_zip_raw') {
           rawCalled = true;
+          rawCallCount++;
           return { success: true, fileCount: 1 };
         }
         throw new Error(`unexpected cmd: ${cmd}`);
@@ -526,17 +528,23 @@ test('新版桌面端 Raw IPC 遇到无法拆分的超限 ZIP64 整包时，在�
   assert.equal(singleCount, 1);
   assert.equal(rawCalled, true, '合法单条目例外应允许通过 install_zip_raw 发送');
 
-  // 例外 2：未显式指定 maxBatchBytes（仅使用默认 96 MiB 拆批目标）且不超过 hardLimit 时允许整包直传
-  rawCalled = false;
+  // 例外 2：未显式指定 maxBatchBytes 时，超过默认 96 MiB 拆批目标但 <= hardLimit 的无法规划 ZIP64 包仍允许整包直传一次
+  const overDefaultZip64 = new Uint8Array(96 * 1024 * 1024 + 22);
+  const overView = new DataView(overDefaultZip64.buffer);
+  const eocdPos = overDefaultZip64.byteLength - 22;
+  overView.setUint32(eocdPos, 0x06054b50, true);
+  overView.setUint16(eocdPos + 10, 0xffff, true);
+
+  rawCallCount = 0;
   const zip64DefaultCount = await agentInstallZip(
     'C:\\Games\\WoW\\_forever_\\Interface\\AddOns',
-    zip64Bytes,
+    overDefaultZip64,
     {
-      maxSingleRequestBytes: 100000,
+      maxSingleRequestBytes: 128 * 1024 * 1024,
     }
   );
   assert.equal(zip64DefaultCount, 1);
-  assert.equal(rawCalled, true, '未显式指定 maxBatchBytes 且未超 hardLimit 时应允许通过 install_zip_raw 发送');
+  assert.equal(rawCallCount, 1, '超过默认 96 MiB 拆批目标、无法规划但 <= hardLimit 时应通过 install_zip_raw 单次发送');
 });
 
 test('旧版 JSON IPC 遇到后续批次含加密条目的 ZIP 时，在发送首批前直接拒绝，绝不覆盖本地文件', async () => {
@@ -821,9 +829,9 @@ test('后续批次原始名合法但 Info-ZIP 0x7075 扩展字段异常或含逃
       pattern: /0x7075.*版本/,
     },
     {
-      label: '重复 0x7075 后段隐藏逃逸',
-      specs: [{ unicodePath: 'Addon/ok_first.lua' }, { unicodePath: '../escape.bin' }],
-      pattern: /不安全的相对路径/,
+      label: '重复 0x7075 字段',
+      specs: [{ unicodePath: 'Addon/ok_first.lua' }, { unicodePath: 'Addon/ok_second.lua' }],
+      pattern: /0x7075.*重复/,
     },
     {
       label: 'CRC 不匹配的 0x7075',

@@ -362,7 +362,11 @@ fn scan_addons_dir(addons_path: &Path) -> Vec<AddonInfo> {
 }
 
 fn is_safe_folder_name(name: &str) -> bool {
-    if name.is_empty() || name.contains('/') || name.contains('\\') {
+    if name.is_empty()
+        || name.contains('/')
+        || name.contains('\\')
+        || name.trim_end_matches(|c: char| c == '.' || c == ' ').is_empty()
+    {
         return false;
     }
     let mut comps = Path::new(name).components();
@@ -757,5 +761,9 @@ mod tests {
         assert!(!is_safe_folder_name("a/b"));
         assert!(!is_safe_folder_name("a\\b"));
         assert!(!is_safe_folder_name("../escape"));
+        assert!(!is_safe_folder_name(" "));
+        assert!(!is_safe_folder_name("   "));
+        assert!(!is_safe_folder_name("..."));
+        assert!(!is_safe_folder_name(". ."));
     }
 }

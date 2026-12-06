@@ -67,6 +67,7 @@ function inspectUnicodePathExtraFields(
 
   const view = new DataView(extraBytes.buffer, extraBytes.byteOffset, extraBytes.byteLength);
   let offset = 0;
+  let unicodeFieldCount = 0;
   while (offset + 4 <= extraBytes.byteLength) {
     const headerId = view.getUint16(offset, true);
     const dataSize = view.getUint16(offset + 2, true);
@@ -77,7 +78,12 @@ function inspectUnicodePathExtraFields(
       break;
     }
     if (headerId === UNICODE_PATH_EXTRA_ID) {
-      if (dataSize < 5) {
+      unicodeFieldCount += 1;
+      if (unicodeFieldCount > 1) {
+        if (invalidReason === null) {
+          invalidReason = 'Info-ZIP Unicode Path (0x7075) 扩展字段重复出现';
+        }
+      } else if (dataSize < 5) {
         if (invalidReason === null) {
           invalidReason = 'Info-ZIP Unicode Path (0x7075) 扩展字段长度异常';
         }

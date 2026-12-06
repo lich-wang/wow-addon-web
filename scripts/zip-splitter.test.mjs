@@ -496,10 +496,10 @@ test('planZipBatches 预检并正确解析 Info-ZIP Unicode Path (0x7075) 扩展
   ]);
   assert.throws(() => planZipBatches(badVerUnicodeZip, 1000, 10000), /0x7075.*版本/);
 
-  // 5) 重复 0x7075 字段（第 1 条合法，第 2 条为 ../escape.bin）必须完整遍历并拒绝
+  // 5) 重复 0x7075 字段（两条均为合法安全路径且带原始名 CRC）必须在分批前直接拒绝，避免 Rust zip 2.6.1 解压中途失败
   const dupUnicodeZip = injectCdUnicodePaths(baseBytes, 'Addon/safe.bin', [
     { unicodePath: 'Addon/first_ok.lua' },
-    { unicodePath: '../escape.bin' },
+    { unicodePath: 'Addon/second_ok.lua' },
   ]);
-  assert.throws(() => planZipBatches(dupUnicodeZip, 1000, 10000), /不安全的相对路径/);
+  assert.throws(() => planZipBatches(dupUnicodeZip, 1000, 10000), /0x7075.*重复/);
 });
