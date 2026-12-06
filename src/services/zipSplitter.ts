@@ -25,11 +25,33 @@ const MAX_BATCH_ENTRIES = 0xffff - 1;
 const CD_FIXED_SIZE = 46;
 const LFH_FIXED_SIZE = 30;
 const DATA_DESCRIPTOR_FLAG = 0x08;
+const UTF8_FLAG = 0x0800;
 const ENCRYPTED_FLAGS_MASK = 0x0001 | 0x0040;
 const AES_COMPRESSION_METHOD = 99;
+const ZIP64_EXTRA_ID = 0x0001;
 const UNICODE_PATH_EXTRA_ID = 0x7075;
 const UNICODE_COMMENT_EXTRA_ID = 0x6375;
 const SUPPORTED_COMPRESSION_METHODS = new Set([0, 8]); // STORE & DEFLATE
+
+// 与 Rust zip 2.6.1 `src/cp437.rs` 逐码点一致的高字节映射表（0x80..0xff）
+const CP437_HIGH_CODEPOINTS = [
+  0x00c7, 0x00fc, 0x00e9, 0x00e2, 0x00e4, 0x00e0, 0x00e5, 0x00e7,
+  0x00ea, 0x00eb, 0x00e8, 0x00ef, 0x00ee, 0x00ec, 0x00c4, 0x00c5,
+  0x00c9, 0x00e6, 0x00c6, 0x00f4, 0x00f6, 0x00f2, 0x00fb, 0x00f9,
+  0x00ff, 0x00d6, 0x00dc, 0x00a2, 0x00a3, 0x00a5, 0x20a7, 0x0192,
+  0x00e1, 0x00ed, 0x00f3, 0x00fa, 0x00f1, 0x00d1, 0x00aa, 0x00ba,
+  0x00bf, 0x2310, 0x00ac, 0x00bd, 0x00bc, 0x00a1, 0x00ab, 0x00bb,
+  0x2591, 0x2592, 0x2593, 0x2502, 0x2524, 0x2561, 0x2562, 0x2556,
+  0x2555, 0x2563, 0x2551, 0x2557, 0x255d, 0x255c, 0x255b, 0x2510,
+  0x2514, 0x2534, 0x252c, 0x251c, 0x2500, 0x253c, 0x255e, 0x255f,
+  0x255a, 0x2554, 0x2569, 0x2566, 0x2560, 0x2550, 0x256c, 0x2567,
+  0x2568, 0x2564, 0x2565, 0x2559, 0x2558, 0x2552, 0x2553, 0x256b,
+  0x256a, 0x2518, 0x250c, 0x2588, 0x2584, 0x258c, 0x2590, 0x2580,
+  0x03b1, 0x00df, 0x0393, 0x03c0, 0x03a3, 0x03c3, 0x00b5, 0x03c4,
+  0x03a6, 0x0398, 0x03a9, 0x03b4, 0x221e, 0x03c6, 0x03b5, 0x2229,
+  0x2261, 0x00b1, 0x2265, 0x2264, 0x2320, 0x2321, 0x00f7, 0x2248,
+  0x00b0, 0x2219, 0x00b7, 0x221a, 0x207f, 0x00b2, 0x25a0, 0x00a0,
+];
 
 const CRC32_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -49,6 +71,77 @@ function computeCrc32(bytes: Uint8Array): number {
     crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
   }
   return (crc ^ 0xffffffff) >>> 0;
+}
+
+function decodeCp437(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.byteLength; i++) {
+    const b = bytes[i];
+    out += String.fromCharCode(b < 0x80 ? b : CP437_HIGH_CODEPOINTS[b - 0x80]);
+  }
+  return out;
+}
+
+/**
+ * 与 Rust zip 2.6.1 `read.rs` 对齐 `0x6375` 的 CRC-32 输入字节：
+ * 解压器先按 UTF-8（有损）或 CP437 解码 `file_comment`，再对解码后字符串的 UTF-8 字节校验 CRC-32。
+ */
+function encodeZipCommentBytesForRustZip(
+  rawCommentBytes: Uint8Array,
+  isUtf8: boolean,
+  lossyUtf8Decoder: TextDecoder,
+  utf8Encoder: TextEncoder
+): Uint8Array {
+  if (isUtf8) {
+    return utf8Encoder.encode(lossyUtf8Decoder.decode(rawCommentBytes));
+  }
+  for (let i = 0; i < rawCommentBytes.byteLength; i++) {
+    if (rawCommentBytes[i] >= 0x80) {
+      return utf8Encoder.encode(decodeCp437(rawCommentBytes));
+    }
+  }
+  return rawCommentBytes;
+}
+
+function hasSplittableZip64CdExtra(
+  extraBytes: Uint8Array,
+  uncompressedSize: number,
+  compressedSize: number,
+  localHeaderOffset: number
+): boolean {
+  const view = new DataView(extraBytes.buffer, extraBytes.byteOffset, extraBytes.byteLength);
+  let offset = 0;
+  while (offset + 4 <= extraBytes.byteLength) {
+    const headerId = view.getUint16(offset, true);
+    const dataSize = view.getUint16(offset + 2, true);
+    if (offset + 4 + dataSize > extraBytes.byteLength) {
+      if (headerId === ZIP64_EXTRA_ID) {
+        return false;
+      }
+      break;
+    }
+    // zip 2.6.1 `read.rs` 在 0x0001 dataSize >= 24 时会强制用 64 位字段覆盖固定字段
+    if (headerId === ZIP64_EXTRA_ID && dataSize >= 24) {
+      const uncompLo = view.getUint32(offset + 4, true);
+      const uncompHi = view.getUint32(offset + 8, true);
+      const compLo = view.getUint32(offset + 12, true);
+      const compHi = view.getUint32(offset + 16, true);
+      const offLo = view.getUint32(offset + 20, true);
+      const offHi = view.getUint32(offset + 24, true);
+      if (
+        uncompHi !== 0 ||
+        compHi !== 0 ||
+        offHi !== 0 ||
+        uncompLo !== uncompressedSize ||
+        compLo !== compressedSize ||
+        offLo !== localHeaderOffset
+      ) {
+        return false;
+      }
+    }
+    offset += 4 + dataSize;
+  }
+  return true;
 }
 
 interface UnicodePathInspection {
@@ -242,6 +335,7 @@ export function planZipBatches(
   const cdEnd = cdOffset + cdSize;
   const decoder = new TextDecoder('utf-8');
   const strictUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
+  const utf8Encoder = new TextEncoder();
   const regularEntries: ZipEntrySlice[] = [];
   const tocEntries: ZipEntrySlice[] = [];
   let firstEncryptedFileName: string | null = null;
@@ -299,6 +393,9 @@ export function planZipBatches(
       cursor + CD_FIXED_SIZE + nameLen + extraLen,
       cursor + entryCdSize
     );
+    if (!hasSplittableZip64CdExtra(cdExtraBytes, uncompressedSize, compressedSize, localHeaderOffset)) {
+      return null;
+    }
     const lfhRawNameBytes = zipBytes.subarray(
       localHeaderOffset + LFH_FIXED_SIZE,
       localHeaderOffset + LFH_FIXED_SIZE + lfhNameLen
@@ -309,10 +406,16 @@ export function planZipBatches(
     );
 
     const rawFileName = decoder.decode(cdRawNameBytes);
+    const cdCommentCrcBytes = encodeZipCommentBytesForRustZip(
+      cdRawCommentBytes,
+      (flags & UTF8_FLAG) !== 0,
+      decoder,
+      utf8Encoder
+    );
     const cdUnicode = inspectUnicodeExtraFields(
       cdExtraBytes,
       cdRawNameBytes,
-      cdRawCommentBytes,
+      cdCommentCrcBytes,
       strictUtf8Decoder
     );
     const lfhRawName = decoder.decode(lfhRawNameBytes);
@@ -465,14 +568,14 @@ export function planZipBatches(
     const tocBatchBytes = EOCD_MIN_SIZE + tocTotalBytes;
     if (tocEntries.length > MAX_BATCH_ENTRIES) {
       throw new Error(
-        `*.toc 文件数量（${tocEntries.length}）超过单批条目上限，无法合并在同一末批中原子更新，已中止安装。`
+        `*.toc 文件数量（${tocEntries.length}）超过单批条目上限，无法放入同一末批，已中止安装。`
       );
     }
     if (tocEntries.length > 1 && tocBatchBytes > effectiveMaxBatchBytes) {
       const tocMb = (tocBatchBytes / (1024 * 1024)).toFixed(1);
       const limitMb = (effectiveMaxBatchBytes / (1024 * 1024)).toFixed(1);
       throw new Error(
-        `所有 .toc 文件总计约 ${tocMb} MB，超过单批上限（${limitMb} MB），无法合并在同一末批中原子更新，已中止安装以避免版本号部分写入。`
+        `所有 .toc 文件总计约 ${tocMb} MB，超过单批上限（${limitMb} MB），无法放入同一末批，已中止安装。`
       );
     }
     const lastBatch = batches[batches.length - 1];
@@ -532,6 +635,25 @@ export function buildZipBatch(zipBytes: Uint8Array, batch: ZipBatchPlan): Uint8A
       outView.setUint16(writePos + 8, cdFlags, true);
     }
     outView.setUint32(writePos + 42, newLocalOffsets[i], true);
+
+    const nameLen = outView.getUint16(writePos + 28, true);
+    const extraLen = outView.getUint16(writePos + 30, true);
+    if (extraLen >= 28) {
+      const extraStart = writePos + CD_FIXED_SIZE + nameLen;
+      const extraEnd = extraStart + extraLen;
+      let extraPos = extraStart;
+      while (extraPos + 4 <= extraEnd) {
+        const headerId = outView.getUint16(extraPos, true);
+        const dataSize = outView.getUint16(extraPos + 2, true);
+        if (extraPos + 4 + dataSize > extraEnd) break;
+        if (headerId === ZIP64_EXTRA_ID && dataSize >= 24) {
+          outView.setUint32(extraPos + 20, newLocalOffsets[i] >>> 0, true);
+          outView.setUint32(extraPos + 24, Math.floor(newLocalOffsets[i] / 0x100000000) >>> 0, true);
+        }
+        extraPos += 4 + dataSize;
+      }
+    }
+
     writePos += entry.cdSize;
   }
 

@@ -291,7 +291,7 @@ test('planZipBatches 在多个 .toc 总和超过单批上限时直接抛错拒�
 
   assert.throws(
     () => planZipBatches(fullZip, 4500, 10000),
-    /无法合并在同一末批中原子更新/
+    /无法放入同一末批/
   );
 });
 
@@ -567,4 +567,207 @@ test('planZipBatches 校验并放行合法 Info-ZIP Unicode Comment (0x6375)，�
     { headerId: 0x6375, unicodePath: '备注2' },
   ]);
   assert.throws(() => planZipBatches(dupCommentZip, 1500, 10000), /0x6375.*重复/);
+});
+
+function patchCdEntryWithCommentAndExtra(
+  rawZipBytes,
+  targetEntryName,
+  { flagsMaskAnd = 0xffff, flagsMaskOr = 0, rawComment = new Uint8Array(0), extraTlvs = [] }
+) {
+  const view = new DataView(rawZipBytes.buffer, rawZipBytes.byteOffset, rawZipBytes.byteLength);
+  const eocdPos = rawZipBytes.byteLength - 22;
+  assert.equal(view.getUint32(eocdPos, true), 0x06054b50);
+  const totalEntries = view.getUint16(eocdPos + 10, true);
+  const cdSize = view.getUint32(eocdPos + 12, true);
+  const cdOffset = view.getUint32(eocdPos + 16, true);
+  const decoder = new TextDecoder('utf-8');
+
+  const cdParts = [];
+  let cursor = cdOffset;
+  let matched = false;
+  for (let i = 0; i < totalEntries; i++) {
+    const nameLen = view.getUint16(cursor + 28, true);
+    const extraLen = view.getUint16(cursor + 30, true);
+    const commentLen = view.getUint16(cursor + 32, true);
+    const entrySize = 46 + nameLen + extraLen + commentLen;
+    const nameBytes = rawZipBytes.subarray(cursor + 46, cursor + 46 + nameLen);
+    if (decoder.decode(nameBytes) === targetEntryName) {
+      const uncompressedSize = view.getUint32(cursor + 24, true);
+      const compressedSize = view.getUint32(cursor + 20, true);
+      const localHeaderOffset = view.getUint32(cursor + 42, true);
+      const tlvs = extraTlvs.map((fn) =>
+        typeof fn === 'function' ? fn({ uncompressedSize, compressedSize, localHeaderOffset, rawComment }) : fn
+      );
+      const extraBuf = Buffer.concat(tlvs.map((t) => Buffer.from(t)));
+      const newEntry = new Uint8Array(46 + nameLen + extraLen + extraBuf.byteLength + rawComment.byteLength);
+      newEntry.set(rawZipBytes.subarray(cursor, cursor + 46 + nameLen + extraLen), 0);
+      newEntry.set(extraBuf, 46 + nameLen + extraLen);
+      newEntry.set(rawComment, 46 + nameLen + extraLen + extraBuf.byteLength);
+      const ev = new DataView(newEntry.buffer);
+      const oldFlags = ev.getUint16(8, true);
+      ev.setUint16(8, (oldFlags & flagsMaskAnd) | flagsMaskOr, true);
+      ev.setUint16(30, extraLen + extraBuf.byteLength, true);
+      ev.setUint16(32, rawComment.byteLength, true);
+      cdParts.push(newEntry);
+      matched = true;
+    } else {
+      cdParts.push(rawZipBytes.subarray(cursor, cursor + entrySize));
+    }
+    cursor += entrySize;
+  }
+  assert.equal(cursor, cdOffset + cdSize);
+  assert.equal(matched, true);
+
+  const newCdLen = cdParts.reduce((s, p) => s + p.byteLength, 0);
+  const out = new Uint8Array(cdOffset + newCdLen + 22);
+  out.set(rawZipBytes.subarray(0, cdOffset), 0);
+  let pos = cdOffset;
+  for (const part of cdParts) {
+    out.set(part, pos);
+    pos += part.byteLength;
+  }
+  out.set(rawZipBytes.subarray(eocdPos), pos);
+  new DataView(out.buffer).setUint32(pos + 12, newCdLen, true);
+  return out;
+}
+
+function buildZip64CdExtra24(uncompLo, uncompHi, compLo, compHi, offLo, offHi) {
+  const buf = new Uint8Array(28);
+  const v = new DataView(buf.buffer);
+  v.setUint16(0, 0x0001, true);
+  v.setUint16(2, 24, true);
+  v.setUint32(4, uncompLo, true);
+  v.setUint32(8, uncompHi, true);
+  v.setUint32(12, compLo, true);
+  v.setUint32(16, compHi, true);
+  v.setUint32(20, offLo, true);
+  v.setUint32(24, offHi, true);
+  return buf;
+}
+
+test('buildZipBatch 同步重写中央目录 0x0001 ZIP64 偏移，并在扩展值不一致或截断时拒绝拆分', async () => {
+  const z = new JSZip();
+  z.file('Z64/first.bin', makeBytes(3500, 11), { compression: 'STORE', createFolders: false });
+  z.file('Z64/second.bin', makeBytes(2500, 22), { compression: 'STORE', createFolders: false });
+  z.file('Z64/Z64.toc', '## Version: 1.0\n', { compression: 'STORE', createFolders: false });
+  const baseZip = await z.generateAsync({ type: 'uint8array', compression: 'STORE' });
+
+  // 1) 为第二个条目附加与固定字段一致的 24B 0x0001（原 localHeaderOffset > 3500）
+  let origSecondOffset = 0;
+  const consistentZip = patchCdEntryWithCommentAndExtra(baseZip, 'Z64/second.bin', {
+    extraTlvs: [
+      ({ uncompressedSize, compressedSize, localHeaderOffset }) => {
+        origSecondOffset = localHeaderOffset;
+        return buildZip64CdExtra24(uncompressedSize, 0, compressedSize, 0, localHeaderOffset, 0);
+      },
+    ],
+  });
+  assert.ok(origSecondOffset >= 3500);
+
+  const plan = planZipBatches(consistentZip, 3700, 10000);
+  assert.ok(plan && plan.batches.length >= 2);
+  const secondBatchIdx = plan.batches.findIndex((b) =>
+    b.entries.some((e) => e.fileName === 'Z64/second.bin')
+  );
+  assert.ok(secondBatchIdx >= 1, 'Z64/second.bin 应在第二批或之后');
+  const secondBatchBytes = buildZipBatch(consistentZip, plan.batches[secondBatchIdx]);
+  assert.ok(origSecondOffset > secondBatchBytes.byteLength, '原偏移应大于重建后子包总长度');
+
+  // 解析重建后第二批中的 0x0001 扩展偏移，必须已更新为 0
+  const bView = new DataView(secondBatchBytes.buffer);
+  const bEocd = secondBatchBytes.byteLength - 22;
+  const bCdOffset = bView.getUint32(bEocd + 16, true);
+  assert.equal(bView.getUint32(bCdOffset, true), 0x02014b50);
+  assert.equal(bView.getUint32(bCdOffset + 42, true), 0);
+  const bNameLen = bView.getUint16(bCdOffset + 28, true);
+  const bExtraLen = bView.getUint16(bCdOffset + 30, true);
+  let foundZ64OffsetLo = -1;
+  let foundZ64OffsetHi = -1;
+  let exCursor = bCdOffset + 46 + bNameLen;
+  const exEnd = exCursor + bExtraLen;
+  while (exCursor + 4 <= exEnd) {
+    const id = bView.getUint16(exCursor, true);
+    const sz = bView.getUint16(exCursor + 2, true);
+    if (id === 0x0001 && sz >= 24) {
+      foundZ64OffsetLo = bView.getUint32(exCursor + 20, true);
+      foundZ64OffsetHi = bView.getUint32(exCursor + 24, true);
+    }
+    exCursor += 4 + sz;
+  }
+  assert.equal(foundZ64OffsetLo, 0);
+  assert.equal(foundZ64OffsetHi, 0);
+
+  for (const batch of plan.batches) {
+    const rebuilt = buildZipBatch(consistentZip, batch);
+    const loaded = await JSZip.loadAsync(rebuilt, { checkCRC32: true });
+    assert.ok(Object.keys(loaded.files).length >= 1);
+  }
+
+  // 2) 若 0x0001 偏移与固定字段不一致或高 32 位非 0 或 TLV 被截断，应在规划阶段返回 null（回退整包）
+  const mismatchedOffsetZip = patchCdEntryWithCommentAndExtra(baseZip, 'Z64/second.bin', {
+    extraTlvs: [
+      ({ uncompressedSize, compressedSize, localHeaderOffset }) =>
+        buildZip64CdExtra24(uncompressedSize, 0, compressedSize, 0, localHeaderOffset + 123, 0),
+    ],
+  });
+  assert.equal(planZipBatches(mismatchedOffsetZip, 3300, 10000), null);
+
+  const truncatedZ64 = new Uint8Array([0x01, 0x00, 24, 0, 1, 2, 3, 4]);
+  const truncatedZip = patchCdEntryWithCommentAndExtra(baseZip, 'Z64/second.bin', {
+    extraTlvs: [truncatedZ64],
+  });
+  assert.equal(planZipBatches(truncatedZip, 3300, 10000), null);
+});
+
+test('planZipBatches 对非 ASCII 注释（CP437 与 UTF-8 bit）按 Rust zip 解码后的 UTF-8 字节校验 0x6375 CRC', async () => {
+  const z = new JSZip();
+  z.file('Note/partA.bin', makeBytes(2000, 1), { compression: 'STORE', createFolders: false });
+  z.file('Note/partB.bin', makeBytes(2000, 2), { compression: 'STORE', createFolders: false });
+  z.file('Note/Note.toc', '## Version: 1.0\n', { compression: 'STORE', createFolders: false });
+  const baseZip = await z.generateAsync({ type: 'uint8array', compression: 'STORE' });
+
+  const nonAsciiCp437Raw = new Uint8Array([0x82]); // CP437 0x82 = 'é' (UTF-8: 0xC3 0xA9)
+  const cp437Utf8Bytes = new TextEncoder().encode('é');
+  const utf8LossyReplacementBytes = new TextEncoder().encode('\uFFFD');
+
+  // 1) 关闭 UTF-8 位 + 原始注释 0x82：若 0x6375 按原始单字节 [0x82] 计算 CRC，必须在规划阶段拦截
+  const rawCrcWrongZip = patchCdEntryWithCommentAndExtra(baseZip, 'Note/partB.bin', {
+    flagsMaskAnd: ~0x0800,
+    rawComment: nonAsciiCp437Raw,
+    extraTlvs: [buildUnicodePathTlv(nonAsciiCp437Raw, '中文注释', { headerId: 0x6375 })],
+  });
+  assert.throws(() => planZipBatches(rawCrcWrongZip, 2300, 10000), /0x6375.*CRC/);
+
+  // 2) 关闭 UTF-8 位 + 原始注释 0x82：若 0x6375 按 CP437 解码为 'é' 后的 UTF-8 字节计算 CRC，应放行
+  const cp437Utf8ValidZip = patchCdEntryWithCommentAndExtra(baseZip, 'Note/partB.bin', {
+    flagsMaskAnd: ~0x0800,
+    rawComment: nonAsciiCp437Raw,
+    extraTlvs: [buildUnicodePathTlv(cp437Utf8Bytes, '中文注释', { headerId: 0x6375 })],
+  });
+  const cp437Plan = planZipBatches(cp437Utf8ValidZip, 2300, 10000);
+  assert.ok(cp437Plan && cp437Plan.batches.length >= 2);
+
+  // 3) 合法纯 ASCII 注释 + 关闭 UTF-8 位应继续放行
+  const asciiRaw = new TextEncoder().encode('ascii-note');
+  const asciiValidZip = patchCdEntryWithCommentAndExtra(baseZip, 'Note/partB.bin', {
+    flagsMaskAnd: ~0x0800,
+    rawComment: asciiRaw,
+    extraTlvs: [buildUnicodePathTlv(asciiRaw, '中文ASCII补充', { headerId: 0x6375 })],
+  });
+  assert.ok(planZipBatches(asciiValidZip, 2300, 10000));
+
+  // 4) 开启 UTF-8 位 + 非法 UTF-8 字节 0x82：Rust from_utf8_lossy 会转为 U+FFFD，按原始 [0x82] 应拦截，按 U+FFFD UTF-8 应放行
+  const utf8RawCrcWrongZip = patchCdEntryWithCommentAndExtra(baseZip, 'Note/partB.bin', {
+    flagsMaskOr: 0x0800,
+    rawComment: nonAsciiCp437Raw,
+    extraTlvs: [buildUnicodePathTlv(nonAsciiCp437Raw, 'UTF8有损备注', { headerId: 0x6375 })],
+  });
+  assert.throws(() => planZipBatches(utf8RawCrcWrongZip, 2300, 10000), /0x6375.*CRC/);
+
+  const utf8LossyValidZip = patchCdEntryWithCommentAndExtra(baseZip, 'Note/partB.bin', {
+    flagsMaskOr: 0x0800,
+    rawComment: nonAsciiCp437Raw,
+    extraTlvs: [buildUnicodePathTlv(utf8LossyReplacementBytes, 'UTF8有损备注', { headerId: 0x6375 })],
+  });
+  assert.ok(planZipBatches(utf8LossyValidZip, 2300, 10000));
 });

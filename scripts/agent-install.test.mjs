@@ -456,7 +456,7 @@ test('旧版 JSON IPC 遇到大于单批上限的 ZIP64 多条目整包或超大
         maxBatchBytes: 4500,
         maxSingleRequestBytes: 10000,
       }),
-    /无法合并在同一末批中原子更新/
+    /无法放入同一末批/
   );
   assert.equal(installZipCalled, false, '多 .toc 超限应发包前直接中止');
 });
@@ -785,23 +785,25 @@ function injectCdUnicodePaths(rawZipBytes, targetEntryName, specs) {
     const nameBytes = rawZipBytes.subarray(cursor + 46, cursor + 46 + nameLen);
     const commentBytes = rawZipBytes.subarray(cursor + 46 + nameLen + extraLen, cursor + entrySize);
     if (decoder.decode(nameBytes) === targetEntryName) {
+      const rawComment = specs.rawCommentOverride ?? commentBytes;
+      const flagsMaskAnd = specs.flagsMaskAnd ?? 0xffff;
       const tlvs = specs.map((spec) => {
-        const crcInput = spec.headerId === 0x6375 ? commentBytes : nameBytes;
+        const crcInput = spec.headerId === 0x6375 ? rawComment : nameBytes;
         return buildUnicodePathTlv(crcInput, spec.unicodePath, spec);
       });
       const addedLen = tlvs.reduce((s, t) => s + t.byteLength, 0);
-      const newEntry = new Uint8Array(entrySize + addedLen);
+      const newEntry = new Uint8Array(46 + nameLen + extraLen + addedLen + rawComment.byteLength);
       newEntry.set(rawZipBytes.subarray(cursor, cursor + 46 + nameLen + extraLen), 0);
       let tlvPos = 46 + nameLen + extraLen;
       for (const tlv of tlvs) {
         newEntry.set(tlv, tlvPos);
         tlvPos += tlv.byteLength;
       }
-      newEntry.set(
-        rawZipBytes.subarray(cursor + 46 + nameLen + extraLen, cursor + entrySize),
-        tlvPos
-      );
-      new DataView(newEntry.buffer).setUint16(30, extraLen + addedLen, true);
+      newEntry.set(rawComment, tlvPos);
+      const ev = new DataView(newEntry.buffer);
+      ev.setUint16(8, ev.getUint16(8, true) & flagsMaskAnd, true);
+      ev.setUint16(30, extraLen + addedLen, true);
+      ev.setUint16(32, rawComment.byteLength, true);
       cdParts.push(newEntry);
       injected = true;
     } else {
@@ -855,6 +857,14 @@ test('后续批次原始名合法但 Info-ZIP 0x7075 扩展字段异常或含逃
     {
       label: 'CRC 不匹配的 0x6375',
       specs: [{ headerId: 0x6375, unicodePath: '中文备注', corruptCrc: true }],
+      pattern: /0x6375.*CRC/,
+    },
+    {
+      label: '关闭 UTF-8 位且非 ASCII CP437 注释按原始字节计算 CRC 的 0x6375',
+      specs: Object.assign(
+        [{ headerId: 0x6375, unicodePath: 'CP437备注' }],
+        { rawCommentOverride: new Uint8Array([0x82]), flagsMaskAnd: ~0x0800 }
+      ),
       pattern: /0x6375.*CRC/,
     },
   ];
