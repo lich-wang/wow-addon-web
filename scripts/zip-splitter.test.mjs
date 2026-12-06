@@ -855,3 +855,74 @@ test('planZipBatches 预检中央目录 0x5455 扩展时间戳与 0x000a NTFS �
   });
   assert.throws(() => planZipBatches(badTagNtfsZip, 2500, 10000), /0x000a/);
 });
+
+function buildRawStoreZip(entries) {
+  const localParts = [];
+  const cdParts = [];
+  let offset = 0;
+  for (const { name, data } of entries) {
+    const nameBuf = Buffer.from(name, 'utf8');
+    const dataBuf = Buffer.isBuffer(data) ? data : Buffer.from(data);
+    const crc = crc32Bytes(dataBuf);
+    const lfh = Buffer.alloc(30 + nameBuf.length);
+    lfh.writeUInt32LE(0x04034b50, 0);
+    lfh.writeUInt16LE(20, 4);
+    lfh.writeUInt16LE(0x0800, 6);
+    lfh.writeUInt16LE(0, 8);
+    lfh.writeUInt32LE(crc, 14);
+    lfh.writeUInt32LE(dataBuf.length, 18);
+    lfh.writeUInt32LE(dataBuf.length, 22);
+    lfh.writeUInt16LE(nameBuf.length, 26);
+    nameBuf.copy(lfh, 30);
+
+    const cdh = Buffer.alloc(46 + nameBuf.length);
+    cdh.writeUInt32LE(0x02014b50, 0);
+    cdh.writeUInt16LE(20, 4);
+    cdh.writeUInt16LE(20, 6);
+    cdh.writeUInt16LE(0x0800, 8);
+    cdh.writeUInt16LE(0, 10);
+    cdh.writeUInt32LE(crc, 16);
+    cdh.writeUInt32LE(dataBuf.length, 20);
+    cdh.writeUInt32LE(dataBuf.length, 24);
+    cdh.writeUInt16LE(nameBuf.length, 28);
+    cdh.writeUInt32LE(offset, 42);
+    nameBuf.copy(cdh, 46);
+
+    localParts.push(lfh, dataBuf);
+    cdParts.push(cdh);
+    offset += lfh.length + dataBuf.length;
+  }
+  const cdBuf = Buffer.concat(cdParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cdBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return new Uint8Array(Buffer.concat([...localParts, cdBuf, eocd]));
+}
+
+test('planZipBatches 拒绝拆分包含重复或规范化/Windows 冲突路径的归档，无冲突归档继续正常拆批', () => {
+  const dupNormalizedZip = buildRawStoreZip([
+    { name: 'Addon/Core.lua', data: makeBytes(2200, 1) },
+    { name: 'Addon/./Core.lua', data: makeBytes(2200, 2) },
+    { name: 'Addon/Core.lua', data: makeBytes(2200, 3) },
+    { name: 'Addon/Addon.toc', data: '## Version: 1.0\n' },
+  ]);
+  assert.equal(planZipBatches(dupNormalizedZip, 2500, 10000), null);
+
+  const winCaseSpaceZip = buildRawStoreZip([
+    { name: 'Addon/Core.lua', data: makeBytes(2200, 4) },
+    { name: 'Addon/core.lua ', data: makeBytes(2200, 5) },
+    { name: 'Addon/Addon.toc', data: '## Version: 1.0\n' },
+  ]);
+  assert.equal(planZipBatches(winCaseSpaceZip, 2500, 10000), null);
+
+  const cleanZip = buildRawStoreZip([
+    { name: 'Addon/staging/../Core.lua', data: makeBytes(2200, 6) },
+    { name: 'Addon/Other.lua', data: makeBytes(2200, 7) },
+    { name: 'Addon/Addon.toc', data: '## Version: 1.0\n' },
+  ]);
+  const cleanPlan = planZipBatches(cleanZip, 2500, 10000);
+  assert.ok(cleanPlan && cleanPlan.batches.length >= 2);
+});

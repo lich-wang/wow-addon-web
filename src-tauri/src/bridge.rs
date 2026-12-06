@@ -81,6 +81,23 @@ pub fn extract_zip_bytes_dedup(
     Ok(file_count)
 }
 
+pub fn lookup_completed_batch(batch_id: Option<&str>) -> Option<usize> {
+    let id = batch_id.map(str::trim).filter(|s| !s.is_empty())?;
+    let install_lock = INSTALL_LOCK.get_or_init(|| std::sync::Mutex::new(()));
+    let _install_guard = install_lock
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let completed =
+        COMPLETED_BATCHES.get_or_init(|| std::sync::Mutex::new(std::collections::VecDeque::new()));
+    let guard = completed
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard
+        .iter()
+        .find(|(seen_id, _)| seen_id == id)
+        .map(|(_, count)| *count)
+}
+
 pub fn extract_zip_bytes(target_dir: &Path, zip_bytes: &[u8]) -> Result<usize, (StatusCode, String)> {
     extract_zip_bytes_dedup(target_dir, zip_bytes, None)
 }
@@ -830,6 +847,35 @@ mod tests {
         // 不同批次 ID 仍正常解压覆盖
         assert_eq!(extract_zip_bytes_dedup(&dir, &buf, Some("batch-dup-2")).unwrap(), 1);
         assert_eq!(fs::read_to_string(&toc_path).unwrap(), "v1");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lookup_completed_batch_returns_cached_count_after_extract() {
+        let dir = make_temp_dir("lookup-dedup");
+        let mut buf = Vec::new();
+        {
+            let mut writer = zip::ZipWriter::new(Cursor::new(&mut buf));
+            writer.start_file("OpenMap/OpenMap.toc", SimpleFileOptions::default()).unwrap();
+            writer.write_all(b"v2").unwrap();
+            writer.finish().unwrap();
+        }
+
+        let unique_id = format!(
+            "batch-lookup-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        );
+        assert_eq!(lookup_completed_batch(None), None);
+        assert_eq!(lookup_completed_batch(Some("   ")), None);
+        assert_eq!(lookup_completed_batch(Some(&unique_id)), None);
+
+        assert_eq!(extract_zip_bytes_dedup(&dir, &buf, Some(&unique_id)).unwrap(), 1);
+        assert_eq!(lookup_completed_batch(Some(&unique_id)), Some(1));
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -1122,3 +1122,184 @@ test('旧版 JSON IPC 传入 NaN、0 或负的 maxSingleRequestBytes 时不取�
     assert.equal(installZipCalled, false, `invalidLimit=${String(invalidLimit)} 不应调用 install_zip`);
   }
 });
+
+function buildRawStoreZipForAgentTests(entries) {
+  const localParts = [];
+  const cdParts = [];
+  let offset = 0;
+  for (const { name, data } of entries) {
+    const nameBuf = Buffer.from(name, 'utf8');
+    const dataBuf = Buffer.isBuffer(data) ? data : Buffer.from(data);
+    const crc = crc32Bytes(dataBuf);
+    const lfh = Buffer.alloc(30 + nameBuf.length);
+    lfh.writeUInt32LE(0x04034b50, 0);
+    lfh.writeUInt16LE(20, 4);
+    lfh.writeUInt16LE(0x0800, 6);
+    lfh.writeUInt16LE(0, 8);
+    lfh.writeUInt32LE(crc, 14);
+    lfh.writeUInt32LE(dataBuf.length, 18);
+    lfh.writeUInt32LE(dataBuf.length, 22);
+    lfh.writeUInt16LE(nameBuf.length, 26);
+    nameBuf.copy(lfh, 30);
+
+    const cdh = Buffer.alloc(46 + nameBuf.length);
+    cdh.writeUInt32LE(0x02014b50, 0);
+    cdh.writeUInt16LE(20, 4);
+    cdh.writeUInt16LE(20, 6);
+    cdh.writeUInt16LE(0x0800, 8);
+    cdh.writeUInt16LE(0, 10);
+    cdh.writeUInt32LE(crc, 16);
+    cdh.writeUInt32LE(dataBuf.length, 20);
+    cdh.writeUInt32LE(dataBuf.length, 24);
+    cdh.writeUInt16LE(nameBuf.length, 28);
+    cdh.writeUInt32LE(offset, 42);
+    nameBuf.copy(cdh, 46);
+
+    localParts.push(lfh, dataBuf);
+    cdParts.push(cdh);
+    offset += lfh.length + dataBuf.length;
+  }
+  const cdBuf = Buffer.concat(cdParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cdBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return new Uint8Array(Buffer.concat([...localParts, cdBuf, eocd]));
+}
+
+test('probe_raw_ipc 通过后若 install_zip_raw 运行时降级为 postMessage，不序列化大包数字数组且安全回退 4 MiB 分批与去重重试', async () => {
+  const { zipBytes, originalFiles } = await buildSampleAddonZip(4, 1500 * 1024); // ~6 MiB > 4 MiB
+
+  // 1) 运行时自定义协议失败并降级到 postMessage（原批次尚未写入，返回 RAW_IPC_DEGRADED）
+  resetAgentStateForTests();
+  const serializedLengths = [];
+  const extracted = new Map();
+  const jsonBatchSizes = [];
+  let rawInstallCalls = 0;
+
+  // 按 Tauri 2.12.5 `process-ipc-message-fn.js` 行为模拟 postMessage 路径的 JSON.stringify 逻辑
+  const simulateTauriPostMessageJson = (payload) =>
+    JSON.stringify({ payload }, (_k, val) => (val instanceof Uint8Array ? Array.from(val) : val));
+
+  globalThis.window = {
+    __TAURI_INTERNALS__: {
+      async invoke(cmd, args, options) {
+        if (cmd === 'ping') {
+          return {
+            status: 'ok',
+            version: '1.0.10',
+            maxBodyBytes: 256 * 1024 * 1024,
+            supportsRawInstallZip: true,
+            platform: 'windows',
+            installations: [],
+          };
+        }
+        if (cmd === 'probe_raw_ipc') {
+          return true;
+        }
+        if (cmd === 'install_zip_raw') {
+          rawInstallCalls++;
+          assert.ok(options?.headers?.['x-install-batch-id']);
+          const jsonText = simulateTauriPostMessageJson(args);
+          serializedLengths.push(jsonText.length);
+          const parsed = JSON.parse(jsonText);
+          assert.deepEqual(parsed.payload, { __rawIpcDegraded: true });
+          throw 'RAW_IPC_DEGRADED: Raw IPC 通道已降级为 postMessage，已阻止大包整包 JSON 序列化';
+        }
+        if (cmd === 'install_zip') {
+          const batchBytes = Uint8Array.from(args.zipBytes);
+          jsonBatchSizes.push(batchBytes.byteLength);
+          assert.ok(batchBytes.byteLength <= 4 * 1024 * 1024);
+          return { success: true, fileCount: await extractEntriesInto(batchBytes, extracted, []) };
+        }
+        throw new Error(`unexpected cmd: ${cmd}`);
+      },
+    },
+  };
+
+  const count = await agentInstallZip('C:\\Games\\WoW\\_forever_\\Interface\\AddOns', zipBytes);
+  assert.equal(rawInstallCalls, 1);
+  assert.ok(serializedLengths[0] < 512, `postMessage 降级载荷不应展开为数字数组，实际 ${serializedLengths[0]} B`);
+  assert.ok(jsonBatchSizes.length >= 2);
+  assert.equal(count, originalFiles.size);
+  for (const [name, expected] of originalFiles) {
+    assert.ok(Buffer.from(extracted.get(name)).equals(expected));
+  }
+
+  // 2) 若原请求其实已在后端完成解压（仅响应丢失），postMessage 携带同一 x-install-batch-id 命中去重缓存后零 install_zip 重试直接成功
+  resetAgentStateForTests();
+  let jsonFallbackCalls = 0;
+  const seenBatchIds = [];
+  globalThis.window = {
+    __TAURI_INTERNALS__: {
+      async invoke(cmd, args, options) {
+        if (cmd === 'ping') {
+          return {
+            status: 'ok',
+            version: '1.0.10',
+            maxBodyBytes: 256 * 1024 * 1024,
+            supportsRawInstallZip: true,
+            platform: 'windows',
+            installations: [],
+          };
+        }
+        if (cmd === 'probe_raw_ipc') return true;
+        if (cmd === 'install_zip_raw') {
+          seenBatchIds.push(options?.headers?.['x-install-batch-id']);
+          const parsed = JSON.parse(simulateTauriPostMessageJson(args));
+          assert.deepEqual(parsed.payload, { __rawIpcDegraded: true });
+          return { success: true, fileCount: originalFiles.size };
+        }
+        if (cmd === 'install_zip') {
+          jsonFallbackCalls++;
+          return { success: true, fileCount: 1 };
+        }
+        throw new Error(`unexpected cmd: ${cmd}`);
+      },
+    },
+  };
+  const dedupCount = await agentInstallZip('C:\\Games\\WoW\\_forever_\\Interface\\AddOns', zipBytes);
+  assert.equal(dedupCount, originalFiles.size);
+  assert.equal(jsonFallbackCalls, 0);
+  assert.ok(seenBatchIds[0]);
+});
+
+test('旧版 JSON IPC 遇到超过 4 MiB 且含重复冲突路径的 ZIP 时，在发送首批前直接拒绝', async () => {
+  const dupConflictZip = buildRawStoreZipForAgentTests([
+    { name: 'Addon/Core.lua', data: makeBytes(2 * 1024 * 1024, 1) },
+    { name: 'Addon/./Core.lua', data: makeBytes(2 * 1024 * 1024, 2) },
+    { name: 'Addon/Core.lua', data: makeBytes(1 * 1024 * 1024, 3) },
+    { name: 'Addon/Addon.toc', data: '## Version: 1.0\n' },
+  ]);
+  assert.ok(dupConflictZip.byteLength > 4 * 1024 * 1024);
+
+  let installZipCalled = false;
+  globalThis.window = {
+    __TAURI_INTERNALS__: {
+      async invoke(cmd) {
+        if (cmd === 'ping') {
+          return {
+            status: 'ok',
+            version: '1.0.9',
+            maxBodyBytes: 256 * 1024 * 1024,
+            platform: 'windows',
+            installations: [],
+          };
+        }
+        if (cmd === 'install_zip') {
+          installZipCalled = true;
+          return { success: true, fileCount: 1 };
+        }
+        throw new Error(`unexpected cmd: ${cmd}`);
+      },
+    },
+  };
+
+  await assert.rejects(
+    () => agentInstallZip('C:\\Games\\WoW\\_forever_\\Interface\\AddOns', dupConflictZip),
+    /无法按 4\.0 MB 上限拆分为旧版桌面端兼容小包/
+  );
+  assert.equal(installZipCalled, false);
+});

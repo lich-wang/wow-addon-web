@@ -15,6 +15,15 @@ export const TAURI_JSON_IPC_BATCH_MAX_BYTES = 4 * 1024 * 1024;
 /** Tauri 旧版 JSON IPC 单文件硬上限（32 MiB） */
 export const TAURI_JSON_IPC_HARD_LIMIT_BYTES = 32 * 1024 * 1024;
 
+const RAW_IPC_DEGRADED_MARKER = 'RAW_IPC_DEGRADED';
+
+class RawIpcDegradedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'RawIpcDegradedError';
+  }
+}
+
 export interface WowInstallation {
   name: string;
   flavor: string;
@@ -526,10 +535,19 @@ async function invokeTauriRawInstallZip(
   addonsPath: string,
   batchBytes: Uint8Array
 ): Promise<number> {
+  // 创建不篡改调用方引用的 Uint8Array 视图；超过 JSON 批次上限时附带 toJSON 哨兵，
+  // 确保一旦 Tauri 自定义协议失败并降级到 postMessage，JSON.stringify 不会将几十 MB 展开成数字数组。
   const payload =
     batchBytes.byteOffset === 0 && batchBytes.byteLength === batchBytes.buffer.byteLength
-      ? batchBytes
+      ? new Uint8Array(batchBytes.buffer, 0, batchBytes.byteLength)
       : batchBytes.slice();
+  if (payload.byteLength > TAURI_JSON_IPC_BATCH_MAX_BYTES) {
+    Object.defineProperty(payload, 'toJSON', {
+      value: () => ({ __rawIpcDegraded: true }),
+      enumerable: false,
+      configurable: true,
+    });
+  }
   try {
     const invokeRes = await invoke<{ success: boolean; fileCount: number }>(
       'install_zip_raw',
@@ -543,7 +561,11 @@ async function invokeTauriRawInstallZip(
     );
     return invokeRes.fileCount || 0;
   } catch (invokeError) {
-    throw toError(invokeError, '安装插件失败');
+    const err = toError(invokeError, '安装插件失败');
+    if (err.message.includes(RAW_IPC_DEGRADED_MARKER)) {
+      throw new RawIpcDegradedError(err.message);
+    }
+    throw err;
   }
 }
 
@@ -641,6 +663,7 @@ async function installZipViaTauriRawIpc(
     const plan = planZipBatches(zipBytes, maxBatchBytes, hardLimit);
     if (plan && plan.batches.length > 0) {
       let totalFileCount = 0;
+      let degradedToJsonIpc = false;
       for (let i = 0; i < plan.batches.length; i++) {
         const batch = plan.batches[i];
         const batchBytes = buildZipBatch(zipBytes, batch);
@@ -651,7 +674,23 @@ async function installZipViaTauriRawIpc(
           options.onBatchProgress?.(i + 1, plan.batches.length, batchBytes.byteLength);
           await yieldToUi();
         }
-        totalFileCount += await invokeTauriRawInstallZip(addonsPath, batchBytes);
+        if (degradedToJsonIpc) {
+          totalFileCount += await installZipViaTauriJsonIpc(addonsPath, batchBytes, options);
+          continue;
+        }
+        try {
+          totalFileCount += await invokeTauriRawInstallZip(addonsPath, batchBytes);
+        } catch (err) {
+          if (err instanceof RawIpcDegradedError) {
+            degradedToJsonIpc = true;
+            if (i === 0) {
+              return installZipViaTauriJsonIpc(addonsPath, zipBytes, options);
+            }
+            totalFileCount += await installZipViaTauriJsonIpc(addonsPath, batchBytes, options);
+            continue;
+          }
+          throw err;
+        }
       }
       return totalFileCount;
     }
@@ -665,7 +704,14 @@ async function installZipViaTauriRawIpc(
     }
   }
 
-  return invokeTauriRawInstallZip(addonsPath, zipBytes);
+  try {
+    return await invokeTauriRawInstallZip(addonsPath, zipBytes);
+  } catch (err) {
+    if (err instanceof RawIpcDegradedError) {
+      return installZipViaTauriJsonIpc(addonsPath, zipBytes, options);
+    }
+    throw err;
+  }
 }
 
 async function formatBridgeNetworkError(error: BridgeNetworkError): Promise<Error> {

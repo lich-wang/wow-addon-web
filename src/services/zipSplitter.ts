@@ -281,6 +281,13 @@ function isTocEntryPath(normalizedPath: string): boolean {
   return /\.toc$/i.test(winNormalized);
 }
 
+function canonicalEntryPathKey(normalizedPath: string): string {
+  return normalizedPath
+    .split('/')
+    .map((seg) => seg.replace(/[ .]+$/, '').toLowerCase())
+    .join('/');
+}
+
 export interface ZipEntrySlice {
   fileName: string;
   isToc: boolean;
@@ -379,6 +386,8 @@ export function planZipBatches(
   let firstUnsupportedMethod: { fileName: string; method: number } | null = null;
   let firstInvalidExtra: { fileName: string; reason: string } | null = null;
   let firstUnsafePath: string | null = null;
+  const seenPathKeys = new Map<string, boolean>();
+  let hasDuplicateEntryPath = false;
 
   let cursor = cdOffset;
   for (let i = 0; i < totalEntries; i++) {
@@ -503,6 +512,18 @@ export function planZipBatches(
     }
 
     const normalizedFileName = normalizeSafeZipEntryPath(fileName) ?? '';
+    if (normalizedFileName) {
+      const pathKey = canonicalEntryPathKey(normalizedFileName);
+      const isDir = /[\\/]$/.test(fileName);
+      const prevIsDir = seenPathKeys.get(pathKey);
+      if (prevIsDir !== undefined) {
+        if (!(prevIsDir && isDir)) {
+          hasDuplicateEntryPath = true;
+        }
+      } else {
+        seenPathKeys.set(pathKey, isDir);
+      }
+    }
     const slice: ZipEntrySlice = {
       fileName,
       isToc: isTocEntryPath(normalizedFileName),
@@ -547,6 +568,9 @@ export function planZipBatches(
     throw new Error(
       `安装包包含不安全的相对路径 "${firstUnsafePath}"，已中止安装。`
     );
+  }
+  if (hasDuplicateEntryPath) {
+    return null;
   }
 
   const hasHardLimit =

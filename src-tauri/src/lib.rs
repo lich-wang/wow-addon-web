@@ -132,6 +132,14 @@ fn extract_zip_bytes_from_body(body: &tauri::ipc::InvokeBody) -> Result<Vec<u8>,
     }
 }
 
+fn is_raw_ipc_degraded_sentinel(body: &tauri::ipc::InvokeBody) -> bool {
+    matches!(
+        body,
+        tauri::ipc::InvokeBody::Json(Value::Object(map))
+            if map.get("__rawIpcDegraded").and_then(Value::as_bool) == Some(true)
+    )
+}
+
 #[tauri::command]
 fn probe_raw_ipc(request: tauri::ipc::Request<'_>) -> bool {
     matches!(request.body(), tauri::ipc::InvokeBody::Raw(_))
@@ -158,6 +166,22 @@ async fn install_zip_raw(request: tauri::ipc::Request<'_>) -> Result<Value, Stri
         .and_then(|v| v.to_str().ok())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
+
+    if is_raw_ipc_degraded_sentinel(request.body()) {
+        drop(request);
+        let cached = tokio::task::spawn_blocking(move || {
+            bridge::lookup_completed_batch(batch_id.as_deref())
+        })
+        .await
+        .map_err(|e| format!("查询批次状态失败: {}", e))?;
+        if let Some(file_count) = cached {
+            return Ok(json!({ "success": true, "fileCount": file_count }));
+        }
+        return Err(
+            "RAW_IPC_DEGRADED: Raw IPC 通道已降级为 postMessage，已阻止大包整包 JSON 序列化"
+                .to_string(),
+        );
+    }
 
     let zip_bytes = extract_zip_bytes_from_body(request.body())?;
     drop(request);
@@ -201,7 +225,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{decode_percent_utf8, extract_zip_bytes_from_body};
+    use super::{decode_percent_utf8, extract_zip_bytes_from_body, is_raw_ipc_degraded_sentinel};
     use serde_json::json;
     use tauri::ipc::InvokeBody;
 
@@ -231,5 +255,17 @@ mod tests {
         assert!(extract_zip_bytes_from_body(&InvokeBody::Json(json!([256]))).is_err());
         assert!(extract_zip_bytes_from_body(&InvokeBody::Json(json!(["bad"]))).is_err());
         assert!(extract_zip_bytes_from_body(&InvokeBody::Json(json!("hello"))).is_err());
+    }
+
+    #[test]
+    fn detects_raw_ipc_degraded_sentinel() {
+        assert!(is_raw_ipc_degraded_sentinel(&InvokeBody::Json(json!({
+            "__rawIpcDegraded": true
+        }))));
+        assert!(!is_raw_ipc_degraded_sentinel(&InvokeBody::Json(json!({
+            "__rawIpcDegraded": false
+        }))));
+        assert!(!is_raw_ipc_degraded_sentinel(&InvokeBody::Json(json!([1, 2, 3]))));
+        assert!(!is_raw_ipc_degraded_sentinel(&InvokeBody::Raw(vec![1, 2, 3])));
     }
 }
