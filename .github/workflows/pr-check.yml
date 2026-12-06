@@ -208,3 +208,31 @@ jobs:
       - name: Run agent install tests
         run: npm run test:agent
 
+  rust-bridge-check:
+    name: Rust 本地助手与桌面桥接校验
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo Dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            agent -> target
+            src-tauri -> target
+
+      - name: Prepare frontend dist placeholder for tauri-build
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force dist | Out-Null
+
+      # 保障：每次 PR 都真实编译并验证 Rust 侧的 Origin 白名单、PNA 预检头、路径解码与 Zip Slip 防护
+      - name: Run Rust unit & HTTP bridge tests
+        shell: pwsh
+        run: |
+          cargo test --manifest-path agent/Cargo.toml
+          cargo test --manifest-path src-tauri/Cargo.toml
+

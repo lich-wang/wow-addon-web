@@ -6,6 +6,7 @@ import JSZip from 'jszip';
 import {
   agentInstallZip,
   resetAgentStateForTests,
+  TAURI_JSON_IPC_BATCH_MAX_BYTES,
 } from '../src/services/agentService.ts';
 
 const originalFetch = globalThis.fetch;
@@ -94,6 +95,13 @@ function assertTocsOnlyInFinalBatch(batchEntryNamesLog) {
   assert.ok(last.includes('OpenMap/OpenMap_Camelot.toc'));
 }
 
+function isPreflightInstallProbe(url, init) {
+  return (
+    init?.method === 'POST' &&
+    String(url) === 'http://127.0.0.1:24642/api/install-zip'
+  );
+}
+
 test('旧版桌面端在本地 bridge 不可达时自动分批回退到 Tauri JSON IPC 且 .toc 置于末批', async () => {
   const { zipBytes, originalFiles } = await buildSampleAddonZip(8, 5000);
   const extracted = new Map();
@@ -149,11 +157,60 @@ test('旧版桌面端在本地 bridge 不可达时自动分批回退到 Tauri JS
   assertExtractedMatches(extracted, originalFiles);
 });
 
-test('旧版桌面端 ping 成功但 POST /api/install-zip 被 PNA 预检拦截时，第 0 批直接回退 Tauri IPC', async () => {
+test('旧版桌面端使用默认参数更新超过 4 MiB 的大包且 bridge 不可达时，自动按 <=4 MiB 拆批成功', async () => {
+  const { zipBytes, originalFiles } = await buildSampleAddonZip(10, 600 * 1024);
+  assert.ok(zipBytes.byteLength > TAURI_JSON_IPC_BATCH_MAX_BYTES);
+  const extracted = new Map();
+  const batchEntryNamesLog = [];
+  const batchSizes = [];
+
+  globalThis.window = {
+    __TAURI_INTERNALS__: {
+      async invoke(cmd, args) {
+        if (cmd === 'ping') {
+          return {
+            status: 'ok',
+            version: '1.0.9',
+            maxBodyBytes: 256 * 1024 * 1024,
+            platform: 'windows',
+            installations: [],
+          };
+        }
+        if (cmd === 'install_zip') {
+          const bytes = new Uint8Array(args.zipBytes);
+          batchSizes.push(bytes.byteLength);
+          assert.ok(
+            bytes.byteLength <= TAURI_JSON_IPC_BATCH_MAX_BYTES,
+            `默认拆批大小 ${bytes.byteLength} 不应超过 4 MiB`
+          );
+          const count = await extractEntriesInto(bytes, extracted, batchEntryNamesLog);
+          return { success: true, fileCount: count };
+        }
+        throw new Error(`unexpected cmd: ${cmd}`);
+      },
+    },
+  };
+
+  globalThis.fetch = async () => {
+    throw new TypeError('Failed to fetch');
+  };
+
+  const totalCount = await agentInstallZip(
+    'C:\\Games\\WoW\\_forever_\\Interface\\AddOns',
+    zipBytes
+  );
+
+  assert.ok(batchSizes.length >= 2);
+  assert.equal(totalCount, originalFiles.size);
+  assertTocsOnlyInFinalBatch(batchEntryNamesLog);
+  assertExtractedMatches(extracted, originalFiles);
+});
+
+test('旧版桌面端 ping 成功但 POST /api/install-zip 预检被 PNA 拦截时，不上传实际压缩包直接回退 Tauri IPC', async () => {
   const { zipBytes, originalFiles } = await buildSampleAddonZip(8, 5000);
   const extracted = new Map();
   const batchEntryNamesLog = [];
-  let postAttempts = 0;
+  let actualUploadAttempted = false;
 
   globalThis.window = {
     __TAURI_INTERNALS__: {
@@ -191,8 +248,11 @@ test('旧版桌面端 ping 成功但 POST /api/install-zip 被 PNA 预检拦截�
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       );
     }
-    if (String(url).includes('/api/install-zip') && init?.method === 'POST') {
-      postAttempts++;
+    if (isPreflightInstallProbe(url, init)) {
+      throw new TypeError('Failed to fetch');
+    }
+    if (String(url).includes('/api/install-zip?path=')) {
+      actualUploadAttempted = true;
       throw new TypeError('Failed to fetch');
     }
     throw new Error(`unexpected fetch: ${url}`);
@@ -204,18 +264,19 @@ test('旧版桌面端 ping 成功但 POST /api/install-zip 被 PNA 预检拦截�
     { maxBatchBytes: 14000 }
   );
 
-  assert.equal(postAttempts, 1);
+  assert.equal(actualUploadAttempted, false, '预检失败后不应发起实际 ZIP 上传');
   assert.equal(totalCount, originalFiles.size);
   assertTocsOnlyInFinalBatch(batchEntryNamesLog);
   assertExtractedMatches(extracted, originalFiles);
 });
 
-test('旧版桌面端在 HTTP 分批上传中途断连时，剩余批次自动无缝切换至 Tauri IPC 完成安装', async () => {
+test('旧版桌面端 HTTP 分批上传中途因 bridge 进程退出断连时，确认不可达后切换 Tauri IPC 完成安装', async () => {
   const { zipBytes, originalFiles } = await buildSampleAddonZip(8, 5000);
   const extracted = new Map();
   const batchEntryNamesLog = [];
   let httpInstallCount = 0;
   let ipcInstallCount = 0;
+  let bridgeDead = false;
 
   globalThis.window = {
     __TAURI_INTERNALS__: {
@@ -242,6 +303,9 @@ test('旧版桌面端在 HTTP 分批上传中途断连时，剩余批次自动�
 
   globalThis.fetch = async (url, init) => {
     if (String(url).includes('/api/ping')) {
+      if (bridgeDead) {
+        throw new TypeError('Failed to fetch');
+      }
       return new Response(
         JSON.stringify({
           status: 'ok',
@@ -253,7 +317,13 @@ test('旧版桌面端在 HTTP 分批上传中途断连时，剩余批次自动�
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       );
     }
-    if (String(url).includes('/api/install-zip') && init?.method === 'POST') {
+    if (isPreflightInstallProbe(url, init)) {
+      return new Response(JSON.stringify({ error: 'Missing path parameter' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (String(url).includes('/api/install-zip?path=') && init?.method === 'POST') {
       httpInstallCount++;
       if (httpInstallCount === 1) {
         const bytes = new Uint8Array(await init.body.arrayBuffer());
@@ -263,6 +333,7 @@ test('旧版桌面端在 HTTP 分批上传中途断连时，剩余批次自动�
           headers: { 'Content-Type': 'application/json' },
         });
       }
+      bridgeDead = true;
       throw new TypeError('Failed to fetch');
     }
     throw new Error(`unexpected fetch: ${url}`);
@@ -279,6 +350,126 @@ test('旧版桌面端在 HTTP 分批上传中途断连时，剩余批次自动�
   assert.equal(totalCount, originalFiles.size);
   assertTocsOnlyInFinalBatch(batchEntryNamesLog);
   assertExtractedMatches(extracted, originalFiles);
+});
+
+test('旧版桌面端上传连接中断但 bridge 仍存活时，拒绝无锁并发回退 IPC 以防止目录写花', async () => {
+  const { zipBytes } = await buildSampleAddonZip(4, 5000);
+  let ipcInstallCalled = false;
+
+  globalThis.window = {
+    __TAURI_INTERNALS__: {
+      async invoke(cmd) {
+        if (cmd === 'ping') {
+          return {
+            status: 'ok',
+            version: '1.0.9',
+            maxBodyBytes: 256 * 1024 * 1024,
+            platform: 'windows',
+            installations: [],
+          };
+        }
+        if (cmd === 'install_zip') {
+          ipcInstallCalled = true;
+          return { success: true, fileCount: 1 };
+        }
+        throw new Error(`unexpected cmd: ${cmd}`);
+      },
+    },
+  };
+
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes('/api/ping')) {
+      return new Response(
+        JSON.stringify({
+          status: 'ok',
+          version: '1.0.9',
+          maxBodyBytes: 256 * 1024 * 1024,
+          platform: 'windows',
+          installations: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (isPreflightInstallProbe(url, init)) {
+      return new Response(JSON.stringify({ error: 'Missing path parameter' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (String(url).includes('/api/install-zip?path=')) {
+      throw new TypeError('Failed to fetch');
+    }
+    throw new Error(`unexpected fetch: ${url}`);
+  };
+
+  await assert.rejects(
+    () => agentInstallZip('C:\\Games\\WoW\\_forever_\\Interface\\AddOns', zipBytes),
+    /后台可能仍在解压/
+  );
+  assert.equal(ipcInstallCalled, false);
+});
+
+test('旧版 JSON IPC 遇到大于单批上限但小于硬上限的单文件时，独立隔离成单条目批次并告警；超过硬上限时直接拒绝', async () => {
+  const zip = new JSZip();
+  zip.file('Big/small.lua', 'print(1)\n');
+  zip.file('Big/big_entry.bin', makeBytes(18000, 77), { compression: 'STORE' });
+  zip.file('Big/Big.toc', '## Version: 1.0\n');
+  const fullZip = await zip.generateAsync({ type: 'uint8array', compression: 'STORE' });
+
+  const invokedBatches = [];
+  const warnings = [];
+  const origWarn = console.warn;
+  console.warn = (...args) => warnings.push(args.join(' '));
+
+  try {
+    globalThis.window = {
+      __TAURI_INTERNALS__: {
+        async invoke(cmd, args) {
+          if (cmd === 'ping') {
+            return {
+              status: 'ok',
+              version: '1.0.9',
+              maxBodyBytes: 256 * 1024 * 1024,
+              platform: 'windows',
+              installations: [],
+            };
+          }
+          if (cmd === 'install_zip') {
+            const bytes = new Uint8Array(args.zipBytes);
+            const parsed = await JSZip.loadAsync(bytes);
+            const names = Object.keys(parsed.files).filter((n) => !parsed.files[n].dir);
+            invokedBatches.push({ byteLength: bytes.byteLength, names });
+            return { success: true, fileCount: names.length };
+          }
+          throw new Error(`unexpected cmd: ${cmd}`);
+        },
+      },
+    };
+    globalThis.fetch = async () => {
+      throw new TypeError('Failed to fetch');
+    };
+
+    const count = await agentInstallZip('C:\\Games\\WoW\\_forever_\\Interface\\AddOns', fullZip, {
+      maxBatchBytes: 8000,
+      maxSingleRequestBytes: 25000,
+    });
+    assert.equal(count, 3);
+    const bigBatch = invokedBatches.find((b) => b.names.includes('Big/big_entry.bin'));
+    assert.ok(bigBatch);
+    assert.deepEqual(bigBatch.names, ['Big/big_entry.bin']);
+    assert.ok(warnings.some((w) => w.includes('Big/big_entry.bin')));
+
+    await assert.rejects(
+      () =>
+        agentInstallZip('C:\\Games\\WoW\\_forever_\\Interface\\AddOns', fullZip, {
+          maxBatchBytes: 8000,
+          maxSingleRequestBytes: 10000,
+        }),
+      /Big\/big_entry\.bin.*单次请求上限/
+    );
+  } finally {
+    console.warn = origWarn;
+  }
 });
 
 test('桌面端收到本地 bridge 返回的 HTTP 500 业务错误时直接报错，不重复触发 IPC', async () => {
@@ -306,7 +497,7 @@ test('桌面端收到本地 bridge 返回的 HTTP 500 业务错误时直接报�
     },
   };
 
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url, init) => {
     if (String(url).includes('/api/ping')) {
       return new Response(
         JSON.stringify({
@@ -319,7 +510,13 @@ test('桌面端收到本地 bridge 返回的 HTTP 500 业务错误时直接报�
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       );
     }
-    if (String(url).includes('/api/install-zip')) {
+    if (isPreflightInstallProbe(url, init)) {
+      return new Response(JSON.stringify({ error: 'Missing path parameter' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (String(url).includes('/api/install-zip?path=')) {
       return new Response(JSON.stringify({ error: 'Extract error: disk full' }), {
         status: 500,
         headers: { 'Content-Type': 'application/json' },

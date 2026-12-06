@@ -451,6 +451,26 @@ async function isAgentBridgeReachable(timeoutMs = 1200): Promise<boolean> {
   return (await probeAgentPingMeta(timeoutMs)) !== null;
 }
 
+async function probeBridgeInstallPreflight(timeoutMs = 1200): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    // 探测 POST /api/install-zip 的 CORS 与 PNA 预检是否放行：
+    // 不传 path 与 X-Addons-Path，服务端只校验参数即返回 400，既不写盘也不获取 INSTALL_LOCK。
+    await fetch(`${AGENT_BASE}/api/install-zip`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/zip' },
+      body: new Uint8Array(0),
+      signal: controller.signal,
+    });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 class BridgeNetworkError extends Error {
   rawMessage: string;
 
@@ -530,6 +550,12 @@ async function invokeTauriRawInstallZip(
   }
 }
 
+/**
+ * 旧版桌面端（无 install_zip_raw）的 JSON IPC 回退发送路径：
+ * - 多条目普通批次严格控制在 `batchLimit`（默认 <= 4 MiB）内；
+ * - 因不允许重压缩，若单个文件本身处于 `(batchLimit, hardLimit]` 之间，会单独隔离为 1 条目批次并记录告警，绝不与其他条目混装；
+ * - 若单个文件超过 `hardLimit`（32 MiB），会在发送任何批次前由 `planZipBatches` 直接抛错拒绝。
+ */
 async function installZipViaTauriJsonIpc(
   addonsPath: string,
   zipBytes: Uint8Array,
@@ -549,6 +575,18 @@ async function installZipViaTauriJsonIpc(
     let totalFileCount = 0;
     for (let i = 0; i < plan.batches.length; i++) {
       const batch = plan.batches[i];
+      if (batch.estimatedBytes > batchLimit) {
+        if (batch.entries.length !== 1) {
+          throw new Error(
+            `JSON IPC 批次大小 (${batch.estimatedBytes} B) 超出单批上限 (${batchLimit} B)，已中止写入`
+          );
+        }
+        const entryMb = (batch.estimatedBytes / (1024 * 1024)).toFixed(1);
+        const limitMb = (batchLimit / (1024 * 1024)).toFixed(1);
+        console.warn(
+          `[agentService] 不可再拆分的单个条目 "${batch.entries[0].fileName}"（约 ${entryMb} MB）超过 ${limitMb} MB 建议上限，已按单条目独立批次走兼容 IPC 传输`
+        );
+      }
       if (plan.batches.length > 1) {
         options.onBatchProgress?.(i + 1, plan.batches.length, batch.estimatedBytes);
         await yieldToUi();
@@ -700,7 +738,8 @@ export async function agentInstallZip(
       }
 
       const bridgeMeta = await probeAgentPingMeta(1200);
-      if (bridgeMeta === null) {
+      const preflightOk = bridgeMeta !== null ? await probeBridgeInstallPreflight(1200) : false;
+      if (bridgeMeta === null || !preflightOk) {
         const zipBytes = await toUint8Array(zipData);
         return installZipViaTauriJsonIpc(addonsPath, zipBytes, options);
       }
@@ -732,6 +771,12 @@ export async function agentInstallZip(
               if (!(err instanceof BridgeNetworkError)) {
                 throw err;
               }
+              const stillReachable = await isAgentBridgeReachable(800);
+              if (stillReachable) {
+                throw new Error(
+                  '上传安装包到本地桥接服务时连接中断，后台可能仍在解压，请稍候数秒后重试或升级至最新版桌面客户端。'
+                );
+              }
               if (i === 0) {
                 return installZipViaTauriJsonIpc(addonsPath, zipBytes, options);
               }
@@ -750,6 +795,12 @@ export async function agentInstallZip(
       } catch (err) {
         if (!(err instanceof BridgeNetworkError)) {
           throw err;
+        }
+        const stillReachable = await isAgentBridgeReachable(800);
+        if (stillReachable) {
+          throw new Error(
+            '上传安装包到本地桥接服务时连接中断，后台可能仍在解压，请稍候数秒后重试或升级至最新版桌面客户端。'
+          );
         }
         const zipBytes = await toUint8Array(zipData);
         return installZipViaTauriJsonIpc(addonsPath, zipBytes, options);

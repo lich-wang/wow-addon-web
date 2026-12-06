@@ -156,3 +156,20 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while building tauri application");
 }
+
+#[cfg(test)]
+mod tests {
+    use super::decode_percent_utf8;
+
+    #[test]
+    fn decode_percent_utf8_handles_chinese_paths_and_invalid_inputs() {
+        let encoded = "C%3A%5CUsers%5C%E7%8E%A9%E5%AE%B6%5Cgames%5C%E7%BD%91%E7%BB%9C%E6%B8%B8%E6%88%8F%5CAddOns";
+        assert_eq!(
+            decode_percent_utf8(encoded).unwrap(),
+            "C:\\Users\\玩家\\games\\网络游戏\\AddOns"
+        );
+        assert!(decode_percent_utf8("%E4%B8").is_err());
+        assert!(decode_percent_utf8("abc%2").is_err());
+        assert!(decode_percent_utf8("abc%ZZ").is_err());
+    }
+}
