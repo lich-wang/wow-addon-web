@@ -361,58 +361,6 @@ fn scan_addons_dir(addons_path: &Path) -> Vec<AddonInfo> {
     addons
 }
 
-#[tokio::main]
-async fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    let no_browser = args.iter().any(|arg| arg == "--no-browser");
-
-    println!("============================================================");
-    println!("  魔兽世界网页插件管理器 - 本地极速助手 (v1.0.0)");
-    println!("  监听本地端口: http://127.0.0.1:{}", PORT);
-    println!("  解决浏览器系统盘 (C:\\Program Files) 权限拦截与 Safari 兼容");
-    println!("============================================================");
-
-    let installs = find_wow_installations();
-    if !installs.is_empty() {
-        println!("\n[✓] 自动发现本机魔兽世界版本 (共 {} 个):", installs.len());
-        for (i, inst) in installs.iter().enumerate() {
-            let status_tag = if inst.is_running { " [🟢 正在运行中]" } else { "" };
-            println!("    {}. {}{}", i + 1, inst.name, status_tag);
-            println!("       -> {}", inst.addons_path);
-        }
-    } else {
-        println!("\n[!] 未在默认路径发现魔兽客户端，请在网页中点击选择路径");
-    }
-
-    if !no_browser {
-        tokio::spawn(async {
-            tokio::time::sleep(Duration::from_millis(600)).await;
-            println!("\n[→] 正在打开网页端: {}", WEB_URL);
-
-            #[cfg(target_os = "macos")]
-            {
-                // On macOS, prefer Chrome or Edge so it works even if Safari is system default browser
-                let opened = std::process::Command::new("open")
-                    .args(["-a", "Google Chrome", WEB_URL])
-                    .status()
-                    .map(|s| s.success())
-                    .unwrap_or(false)
-                    || std::process::Command::new("open")
-                        .args(["-a", "Microsoft Edge", WEB_URL])
-                        .status()
-                        .map(|s| s.success())
-                        .unwrap_or(false);
-                if !opened {
-                    let _ = open::that(WEB_URL);
-                }
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                let _ = open::that(WEB_URL);
-            }
-        });
-    }
-
 fn is_valid_loopback_origin(origin: &str, prefix: &str) -> bool {
     if origin == prefix {
         return true;
