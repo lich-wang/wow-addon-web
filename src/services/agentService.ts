@@ -451,26 +451,6 @@ async function isAgentBridgeReachable(timeoutMs = 1200): Promise<boolean> {
   return (await probeAgentPingMeta(timeoutMs)) !== null;
 }
 
-async function probeBridgeInstallPreflight(timeoutMs = 1200): Promise<boolean> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    // 探测 POST /api/install-zip 的 CORS 与 PNA 预检是否放行：
-    // 不传 path 与 X-Addons-Path，服务端只校验参数即返回 400，既不写盘也不获取 INSTALL_LOCK。
-    await fetch(`${AGENT_BASE}/api/install-zip`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/zip' },
-      body: new Uint8Array(0),
-      signal: controller.signal,
-    });
-    return true;
-  } catch {
-    return false;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 class BridgeNetworkError extends Error {
   rawMessage: string;
 
@@ -602,7 +582,7 @@ async function installZipViaTauriJsonIpc(
   }
 
   throw new Error(
-    '无法连接到本地助手 (127.0.0.1:24642)，且当前安装包无法拆分为桌面端兼容小包。请检查安全软件/本地回环权限，或升级至最新版桌面客户端后重试。'
+    '当前安装包无法拆分为旧版桌面端兼容小包（单批硬上限 32 MB），请升级至最新版桌面客户端后重试。'
   );
 }
 
@@ -698,12 +678,12 @@ async function postZipToAgent(
 }
 
 /**
- * Install addon ZIP directly via agent or Tauri IPC.
+ * Install addon ZIP directly via Tauri IPC (desktop) or local HTTP bridge (browser).
  *
- * 超过 96 MiB 的大包（如 OpenMap v0.8.14 已达 227.4 MiB）会自动零重压缩拆分为多个小包分批上传：
- * - 新版桌面端（supportsRawInstallZip）直接走二进制 Raw Tauri IPC，不经过 127.0.0.1:24642；
- * - 旧版桌面端若 127.0.0.1:24642 不可达或被本地网络拦截，自动拆分为 <=4 MiB 小包走兼容 JSON IPC 兜底；
- * - 浏览器端通过本地助手分批上传，兼容所有历史版本（包括仅支持 200 MiB 上限的旧版）；
+ * 超过 96 MiB 的大包（如 OpenMap v0.8.14 已达 227.4 MiB）会自动零重压缩拆分为多个小包：
+ * - 新版桌面端（supportsRawInstallZip）直接走二进制 Raw Tauri IPC（`install_zip_raw`），完全不经过 127.0.0.1:24642；
+ * - 旧版桌面端（v1.0.7–v1.0.9）直接走分批兼容 JSON IPC（`install_zip`：普通批次 <= 4 MiB，不可拆单文件放行至 32 MiB 并告警），同样不经过 127.0.0.1:24642，彻底避免本地环回拦截与 HTTP/IPC 并发写竞争；
+ * - 浏览器端通过本地助手（127.0.0.1:24642）分批上传，兼容所有历史版本（包括仅支持 200 MiB 上限的旧版）；
  * - 所有 *.toc 文件放在最后一批，确保中途失败不提前改写本地版本号。
  */
 export async function agentInstallZip(
@@ -728,63 +708,15 @@ export async function agentInstallZip(
             };
           }
         } catch {
-          // ignore ping failure and continue with bridge/legacy detection
+          // ignore ping failure and continue with legacy JSON IPC
         }
       }
 
+      const zipBytes = await toUint8Array(zipData);
       if (lastAgentMeta?.supportsRawInstallZip === true) {
-        const zipBytes = await toUint8Array(zipData);
         return installZipViaTauriRawIpc(addonsPath, zipBytes, options);
       }
-
-      const bridgeMeta = await probeAgentPingMeta(1200);
-      const preflightOk = bridgeMeta !== null ? await probeBridgeInstallPreflight(1200) : false;
-      if (bridgeMeta === null || !preflightOk) {
-        const zipBytes = await toUint8Array(zipData);
-        return installZipViaTauriJsonIpc(addonsPath, zipBytes, options);
-      }
-
-      const maxBatchBytes = options.maxBatchBytes ?? DEFAULT_ZIP_BATCH_MAX_BYTES;
-      const maxSingleRequestBytes =
-        options.maxSingleRequestBytes ?? resolveAgentBodyLimitBytes(bridgeMeta);
-
-      if (totalSize > maxBatchBytes || totalSize > maxSingleRequestBytes) {
-        const zipBytes = await toUint8Array(zipData);
-        const plan = planZipBatches(zipBytes, maxBatchBytes, maxSingleRequestBytes);
-        if (plan && plan.batches.length > 1) {
-          let totalFileCount = 0;
-          for (let i = 0; i < plan.batches.length; i++) {
-            const batch = plan.batches[i];
-            options.onBatchProgress?.(i + 1, plan.batches.length, batch.estimatedBytes);
-            const batchBytes = buildZipBatch(zipBytes, batch);
-            try {
-              const batchBlob = new Blob([batchBytes], { type: 'application/zip' });
-              totalFileCount += await postZipToAgent(addonsPath, batchBlob, isAsciiOnly);
-            } catch (err) {
-              if (!(err instanceof BridgeNetworkError)) {
-                throw err;
-              }
-              // 真实 HTTP 上传已发出后，即使 ping 超时也无法保证服务端/agent 的阻塞解压已结束；
-              // 同一次调用内绝不回退无锁旧版 install_zip，避免并发写花 AddOns 目录。
-              throw new Error(
-                '上传安装包到本地桥接服务时连接中断，后台可能仍在解压，请稍候数秒后重试或升级至最新版桌面客户端。'
-              );
-            }
-          }
-          return totalFileCount;
-        }
-      }
-
-      try {
-        return await postZipToAgent(addonsPath, toZipBlob(zipData), isAsciiOnly);
-      } catch (err) {
-        if (!(err instanceof BridgeNetworkError)) {
-          throw err;
-        }
-        throw new Error(
-          '上传安装包到本地桥接服务时连接中断，后台可能仍在解压，请稍候数秒后重试或升级至最新版桌面客户端。'
-        );
-      }
+      return installZipViaTauriJsonIpc(addonsPath, zipBytes, options);
     }
 
     const maxBatchBytes = options.maxBatchBytes ?? DEFAULT_ZIP_BATCH_MAX_BYTES;

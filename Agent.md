@@ -217,9 +217,11 @@ git push origin feat/add-addon-search
 
 为避免桌面客户端更新 OpenMap 等大体积插件时再次出现 `无法连接到本地助手 (127.0.0.1:24642)` 或跨站安全退化，所有涉及安装链路、Tauri IPC 与本地 HTTP Bridge 的改动必须遵守以下约束：
 
-1. **桌面端不得强依赖 `127.0.0.1:24642`**：
-   - 桌面端（`isTauriEnv() === true`）安装插件时，若 `ping` 返回 `supportsRawInstallZip: true`，必须直接走二进制 Raw IPC（`install_zip_raw`），禁止经过本地 HTTP 端口。
-   - 兼容已发布旧版桌面端时，必须先探测 `/api/ping` 与空路径 `POST /api/install-zip` 预检；任一探测失败均直接通过 `installZipViaTauriJsonIpc` 回退至 `invoke('install_zip')`（正常多条目批次严格 `<= 4 MiB`，所有 `*.toc` 置于最后一批；因不重压缩，处于 `(4 MiB, 32 MiB]` 区间的不可拆分单文件会单独隔离成单条目批次并输出告警，超过 `32 MiB` 硬上限的单文件直接拒绝）。一旦真实 HTTP 上传已经发出且中途断连，同一次调用内禁止回退无锁旧版 `install_zip` 并发写盘，必须提示用户重试。
+1. **桌面端不得经过 `127.0.0.1:24642` 安装插件**：
+   - 桌面端（`isTauriEnv() === true`）安装插件时，一律直接走原生 Tauri IPC，严禁请求 `http://127.0.0.1:24642`（从而从根源上消除本地环回/PNA 拦截以及 HTTP 与 IPC 并发写同一目录的可能）：
+     - 若 `ping` 返回 `supportsRawInstallZip: true`，走二进制 Raw IPC（`install_zip_raw`）。
+     - 兼容已发布旧版桌面端时，直接通过 `installZipViaTauriJsonIpc` 零重压缩拆批走 `invoke('install_zip')`（正常多条目批次严格 `<= 4 MiB`，所有 `*.toc` 置于最后一批；因不重压缩，处于 `(4 MiB, 32 MiB]` 区间的不可拆分单文件会单独隔离成单条目批次并输出告警，超过 `32 MiB` 硬上限的单文件直接拒绝）。
+   - 纯浏览器模式继续通过本地 HTTP Bridge（`127.0.0.1:24642`）分批上传。
 2. **本地 HTTP Bridge 严格 Origin 白名单与 PNA 预检**：
    - `src-tauri/src/bridge.rs` 与 `agent/src/main.rs` 启用 `.allow_private_network(true)` 时，必须同时在路由外层强制校验 `Origin` 白名单（仅放行 `https://wow.lich.tech`、`https://wow-addon-web.pages.dev`、`https://<subdomain>.wow-addon-web.pages.dev`、`tauri://localhost`、`http(s)://tauri.localhost` 及 `http://localhost[:port]` / `http://127.0.0.1[:port]`），禁止对任意来源放开写接口或返回 PNA 放行头。
 3. **必备自动化测试门禁**：
