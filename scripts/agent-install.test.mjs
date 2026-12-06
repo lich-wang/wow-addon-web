@@ -496,6 +496,47 @@ test('新版桌面端 Raw IPC 遇到无法拆分的超限 ZIP64 整包时，在�
     /单次请求硬上限/
   );
   assert.equal(rawCalled, false, '超过 hardLimit 且无法拆分的 ZIP64 包不应调用 install_zip_raw');
+
+  await assert.rejects(
+    () =>
+      agentInstallZip('C:\\Games\\WoW\\_forever_\\Interface\\AddOns', zip64Bytes, {
+        maxBatchBytes: 14000,
+        maxSingleRequestBytes: 100000,
+      }),
+    /显式配置的批次上限/
+  );
+  assert.equal(
+    rawCalled,
+    false,
+    '超过显式 maxBatchBytes 且无法拆分的 ZIP64 包不应绕过批次上限调用 install_zip_raw'
+  );
+
+  // 例外 1：已确认不可再拆分的合法单条目 ZIP，即使超过显式 maxBatchBytes 但在 hardLimit 内仍允许发送
+  const singleEntryZip = new JSZip();
+  singleEntryZip.file('only_big.bin', makeBytes(18000, 88), { compression: 'STORE' });
+  const singleEntryBytes = await singleEntryZip.generateAsync({ type: 'uint8array', compression: 'STORE' });
+  const singleCount = await agentInstallZip(
+    'C:\\Games\\WoW\\_forever_\\Interface\\AddOns',
+    singleEntryBytes,
+    {
+      maxBatchBytes: 8000,
+      maxSingleRequestBytes: 30000,
+    }
+  );
+  assert.equal(singleCount, 1);
+  assert.equal(rawCalled, true, '合法单条目例外应允许通过 install_zip_raw 发送');
+
+  // 例外 2：未显式指定 maxBatchBytes（仅使用默认 96 MiB 拆批目标）且不超过 hardLimit 时允许整包直传
+  rawCalled = false;
+  const zip64DefaultCount = await agentInstallZip(
+    'C:\\Games\\WoW\\_forever_\\Interface\\AddOns',
+    zip64Bytes,
+    {
+      maxSingleRequestBytes: 100000,
+    }
+  );
+  assert.equal(zip64DefaultCount, 1);
+  assert.equal(rawCalled, true, '未显式指定 maxBatchBytes 且未超 hardLimit 时应允许通过 install_zip_raw 发送');
 });
 
 test('纯浏览器环境连接本地助手时按批次上传且 .toc 置于末批', async () => {
