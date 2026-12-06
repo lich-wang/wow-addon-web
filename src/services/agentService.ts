@@ -594,12 +594,17 @@ async function installZipViaTauriJsonIpc(
     return totalFileCount;
   }
 
-  if (zipBytes.byteLength <= batchLimit) {
+  const effectiveLimit = Math.min(batchLimit, hardLimit);
+  if (zipBytes.byteLength <= effectiveLimit) {
     return invokeTauriJsonInstallZip(addonsPath, zipBytes);
   }
 
+  const limitText =
+    effectiveLimit >= 1024 * 1024
+      ? `${(effectiveLimit / (1024 * 1024)).toFixed(1)} MB`
+      : `${effectiveLimit} B`;
   throw new Error(
-    `当前安装包无法按 ${(batchLimit / (1024 * 1024)).toFixed(1)} MB 上限拆分为旧版桌面端兼容小包，请升级至最新版桌面客户端后重试。`
+    `当前安装包无法按 ${limitText} 上限拆分为旧版桌面端兼容小包，请升级至最新版桌面客户端后重试。`
   );
 }
 
@@ -624,6 +629,10 @@ async function installZipViaTauriRawIpc(
       }
       return totalFileCount;
     }
+  }
+
+  if (zipBytes.byteLength > hardLimit) {
+    throw new Error('当前安装包超过桌面端单次请求硬上限，且无法拆分，无法安装。');
   }
 
   return invokeTauriRawInstallZip(addonsPath, zipBytes);

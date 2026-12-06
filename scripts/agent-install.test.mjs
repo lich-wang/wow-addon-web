@@ -423,6 +423,20 @@ test('旧版 JSON IPC 遇到大于单批上限的 ZIP64 多条目整包或超大
   );
   assert.equal(installZipCalled, false, '无法拆分的超限 ZIP64 包不应调用 install_zip');
 
+  await assert.rejects(
+    () =>
+      agentInstallZip('C:\\Games\\WoW\\_forever_\\Interface\\AddOns', zip64Bytes, {
+        maxBatchBytes: 100000,
+        maxSingleRequestBytes: 10000,
+      }),
+    /无法按.*上限拆分/
+  );
+  assert.equal(
+    installZipCalled,
+    false,
+    'maxSingleRequestBytes 小于 maxBatchBytes 时，无法拆分的超限 ZIP64 包也不应绕过 hardLimit 调用 install_zip'
+  );
+
   // 多个 .toc 组合超过单批上限时，也应在发包前直接抛错（0 批发送）
   const multiTocZip = new JSZip();
   multiTocZip.file('BigToc/a.bin', makeBytes(1000, 5), { compression: 'STORE' });
@@ -439,6 +453,49 @@ test('旧版 JSON IPC 遇到大于单批上限的 ZIP64 多条目整包或超大
     /无法合并在同一末批中原子更新/
   );
   assert.equal(installZipCalled, false, '多 .toc 超限应发包前直接中止');
+});
+
+test('新版桌面端 Raw IPC 遇到无法拆分的超限 ZIP64 整包时，在发送前直接拒绝', async () => {
+  const { zipBytes } = await buildSampleAddonZip(6, 5000);
+  const zip64Bytes = new Uint8Array(zipBytes);
+  const view = new DataView(zip64Bytes.buffer);
+  view.setUint16(zip64Bytes.byteLength - 12, 0xffff, true);
+
+  let rawCalled = false;
+  globalThis.window = {
+    __TAURI_INTERNALS__: {
+      async invoke(cmd) {
+        if (cmd === 'ping') {
+          return {
+            status: 'ok',
+            version: '1.0.10',
+            maxBodyBytes: 256 * 1024 * 1024,
+            supportsRawInstallZip: true,
+            platform: 'windows',
+            installations: [],
+          };
+        }
+        if (cmd === 'probe_raw_ipc') {
+          return true;
+        }
+        if (cmd === 'install_zip_raw') {
+          rawCalled = true;
+          return { success: true, fileCount: 1 };
+        }
+        throw new Error(`unexpected cmd: ${cmd}`);
+      },
+    },
+  };
+
+  await assert.rejects(
+    () =>
+      agentInstallZip('C:\\Games\\WoW\\_forever_\\Interface\\AddOns', zip64Bytes, {
+        maxBatchBytes: 100000,
+        maxSingleRequestBytes: 10000,
+      }),
+    /单次请求硬上限/
+  );
+  assert.equal(rawCalled, false, '超过 hardLimit 且无法拆分的 ZIP64 包不应调用 install_zip_raw');
 });
 
 test('纯浏览器环境连接本地助手时按批次上传且 .toc 置于末批', async () => {
