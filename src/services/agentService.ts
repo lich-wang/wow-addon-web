@@ -6,9 +6,23 @@ import {
   DEFAULT_ZIP_BATCH_MAX_BYTES,
   LEGACY_AGENT_BODY_LIMIT_BYTES,
   planZipBatches,
-} from './zipSplitter';
+} from './zipSplitter.ts';
 
 const AGENT_BASE = 'http://127.0.0.1:24642';
+
+/** Tauri 旧版 JSON IPC 单批上限（4 MiB，避免 number[] / JSON 膨胀卡死 UI） */
+export const TAURI_JSON_IPC_BATCH_MAX_BYTES = 4 * 1024 * 1024;
+/** Tauri 旧版 JSON IPC 单文件硬上限（32 MiB） */
+export const TAURI_JSON_IPC_HARD_LIMIT_BYTES = 32 * 1024 * 1024;
+
+const RAW_IPC_DEGRADED_MARKER = 'RAW_IPC_DEGRADED';
+
+class RawIpcDegradedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'RawIpcDegradedError';
+  }
+}
 
 export interface WowInstallation {
   name: string;
@@ -23,11 +37,23 @@ export interface AgentStatus {
   version: string;
   mode?: string;
   maxBodyBytes?: number;
+  supportsRawInstallZip?: boolean;
   platform: string;
   installations: WowInstallation[];
 }
 
-let lastAgentMeta: { version: string; mode?: string; maxBodyBytes?: number } | null = null;
+interface AgentMeta {
+  version: string;
+  mode?: string;
+  maxBodyBytes?: number;
+  supportsRawInstallZip?: boolean;
+}
+
+let lastAgentMeta: AgentMeta | null = null;
+
+export function resetAgentStateForTests(): void {
+  lastAgentMeta = null;
+}
 
 function isVersionAtLeast(version: string, minParts: [number, number, number]): boolean {
   const match = /^(\d+)\.(\d+)\.(\d+)/.exec(version.trim());
@@ -204,6 +230,7 @@ export async function checkAgentStatus(): Promise<AgentStatus | null> {
       version: status.version,
       mode: status.mode,
       maxBodyBytes: status.maxBodyBytes,
+      supportsRawInstallZip: status.supportsRawInstallZip,
     };
   }
 
@@ -363,7 +390,7 @@ export interface AgentInstallZipOptions {
 
 async function probeAgentPingMeta(
   timeoutMs = 1200
-): Promise<{ version?: string; mode?: string; maxBodyBytes?: number } | null> {
+): Promise<{ version?: string; mode?: string; maxBodyBytes?: number; supportsRawInstallZip?: boolean } | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -379,6 +406,8 @@ async function probeAgentPingMeta(
         version: data.version,
         mode: data.mode,
         maxBodyBytes: data.maxBodyBytes,
+        supportsRawInstallZip:
+          data.supportsRawInstallZip ?? lastAgentMeta?.supportsRawInstallZip,
       };
     }
     return data;
@@ -431,6 +460,274 @@ async function isAgentBridgeReachable(timeoutMs = 1200): Promise<boolean> {
   return (await probeAgentPingMeta(timeoutMs)) !== null;
 }
 
+class BridgeNetworkError extends Error {
+  rawMessage: string;
+
+  constructor(rawMessage: string) {
+    super(rawMessage);
+    this.name = 'BridgeNetworkError';
+    this.rawMessage = rawMessage;
+  }
+}
+
+function toError(err: unknown, fallback: string): Error {
+  if (err instanceof Error) return err;
+  const msg = typeof err === 'string' ? err.trim() : String(err || '').trim();
+  return new Error(msg || fallback);
+}
+
+async function toUint8Array(zipData: Blob | ArrayBuffer | Uint8Array): Promise<Uint8Array> {
+  if (zipData instanceof Uint8Array) return zipData;
+  if (zipData instanceof ArrayBuffer) return new Uint8Array(zipData);
+  return new Uint8Array(await zipData.arrayBuffer());
+}
+
+function toZipBlob(zipData: Blob | ArrayBuffer | Uint8Array): Blob {
+  if (zipData instanceof Blob) return zipData;
+  if (zipData instanceof ArrayBuffer) return new Blob([zipData], { type: 'application/zip' });
+  return new Blob([new Uint8Array(zipData)], { type: 'application/zip' });
+}
+
+function uint8ArrayToNumberArray(bytes: Uint8Array): number[] {
+  const arr = new Array<number>(bytes.byteLength);
+  for (let i = 0; i < bytes.byteLength; i++) {
+    arr[i] = bytes[i];
+  }
+  return arr;
+}
+
+function yieldToUi(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+async function invokeTauriJsonInstallZip(
+  addonsPath: string,
+  batchBytes: Uint8Array
+): Promise<number> {
+  try {
+    const invokeRes = await invoke<{ success: boolean; fileCount: number }>('install_zip', {
+      addonsPath,
+      zipBytes: uint8ArrayToNumberArray(batchBytes),
+    });
+    return invokeRes.fileCount || 0;
+  } catch (invokeError) {
+    throw toError(invokeError, '安装插件失败');
+  }
+}
+
+async function probeTauriRawIpcSupport(): Promise<boolean> {
+  try {
+    const supported = await invoke<boolean>('probe_raw_ipc', new Uint8Array([1]));
+    return supported === true;
+  } catch {
+    return false;
+  }
+}
+
+function createInstallBatchId(): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID();
+  }
+  return `batch-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+async function invokeTauriRawInstallZip(
+  addonsPath: string,
+  batchBytes: Uint8Array
+): Promise<number> {
+  // 创建不篡改调用方引用的 Uint8Array 视图；超过 JSON 批次上限时附带 toJSON 哨兵，
+  // 确保一旦 Tauri 自定义协议失败并降级到 postMessage，JSON.stringify 不会将几十 MB 展开成数字数组。
+  const payload =
+    batchBytes.byteOffset === 0 && batchBytes.byteLength === batchBytes.buffer.byteLength
+      ? new Uint8Array(batchBytes.buffer, 0, batchBytes.byteLength)
+      : batchBytes.slice();
+  if (payload.byteLength > TAURI_JSON_IPC_BATCH_MAX_BYTES) {
+    Object.defineProperty(payload, 'toJSON', {
+      value: () => ({ __rawIpcDegraded: true }),
+      enumerable: false,
+      configurable: true,
+    });
+  }
+  try {
+    const invokeRes = await invoke<{ success: boolean; fileCount: number }>(
+      'install_zip_raw',
+      payload,
+      {
+        headers: {
+          'x-addons-path-encoded': encodeURIComponent(addonsPath),
+          'x-install-batch-id': createInstallBatchId(),
+        },
+      }
+    );
+    return invokeRes.fileCount || 0;
+  } catch (invokeError) {
+    const err = toError(invokeError, '安装插件失败');
+    if (err.message.includes(RAW_IPC_DEGRADED_MARKER)) {
+      throw new RawIpcDegradedError(err.message);
+    }
+    throw err;
+  }
+}
+
+function resolvePositiveByteLimit(
+  value: number | undefined,
+  fallback: number,
+  cap?: number
+): number {
+  const effective =
+    value !== undefined && Number.isFinite(value) && value > 0 ? value : fallback;
+  return cap !== undefined ? Math.min(effective, cap) : effective;
+}
+
+/**
+ * 旧版桌面端（无 install_zip_raw）的 JSON IPC 回退发送路径：
+ * - 多条目普通批次严格控制在 `batchLimit`（默认 <= 4 MiB）内；
+ * - 因不允许重压缩，若单个文件本身处于 `(batchLimit, hardLimit]` 之间，会单独隔离为 1 条目批次并记录告警，绝不与其他条目混装；
+ * - 若单个文件超过 `hardLimit`（32 MiB），会在发送任何批次前由 `planZipBatches` 直接抛错拒绝。
+ */
+async function installZipViaTauriJsonIpc(
+  addonsPath: string,
+  zipBytes: Uint8Array,
+  options: AgentInstallZipOptions = {}
+): Promise<number> {
+  const batchLimit = resolvePositiveByteLimit(
+    options.maxBatchBytes,
+    TAURI_JSON_IPC_BATCH_MAX_BYTES,
+    TAURI_JSON_IPC_BATCH_MAX_BYTES
+  );
+  const hardLimit = resolvePositiveByteLimit(
+    options.maxSingleRequestBytes,
+    TAURI_JSON_IPC_HARD_LIMIT_BYTES,
+    TAURI_JSON_IPC_HARD_LIMIT_BYTES
+  );
+
+  const plan = planZipBatches(zipBytes, batchLimit, hardLimit);
+  if (plan && plan.batches.length > 0) {
+    let totalFileCount = 0;
+    for (let i = 0; i < plan.batches.length; i++) {
+      const batch = plan.batches[i];
+      if (batch.estimatedBytes > batchLimit) {
+        if (batch.entries.length !== 1) {
+          throw new Error(
+            `JSON IPC 批次大小 (${batch.estimatedBytes} B) 超出单批上限 (${batchLimit} B)，已中止写入`
+          );
+        }
+        const entryMb = (batch.estimatedBytes / (1024 * 1024)).toFixed(1);
+        const limitMb = (batchLimit / (1024 * 1024)).toFixed(1);
+        console.warn(
+          `[agentService] 不可再拆分的单个条目 "${batch.entries[0].fileName}"（约 ${entryMb} MB）超过 ${limitMb} MB 建议上限，已按单条目独立批次走兼容 IPC 传输`
+        );
+      }
+      if (plan.batches.length > 1) {
+        options.onBatchProgress?.(i + 1, plan.batches.length, batch.estimatedBytes);
+        await yieldToUi();
+      }
+      const batchBytes = buildZipBatch(zipBytes, batch);
+      totalFileCount += await invokeTauriJsonInstallZip(addonsPath, batchBytes);
+    }
+    return totalFileCount;
+  }
+
+  const effectiveLimit = Math.min(batchLimit, hardLimit);
+  if (zipBytes.byteLength <= effectiveLimit) {
+    return invokeTauriJsonInstallZip(addonsPath, zipBytes);
+  }
+
+  const limitText =
+    effectiveLimit >= 1024 * 1024
+      ? `${(effectiveLimit / (1024 * 1024)).toFixed(1)} MB`
+      : `${effectiveLimit} B`;
+  throw new Error(
+    `当前安装包无法按 ${limitText} 上限拆分为旧版桌面端兼容小包，请升级至最新版桌面客户端后重试。`
+  );
+}
+
+async function installZipViaTauriRawIpc(
+  addonsPath: string,
+  zipBytes: Uint8Array,
+  options: AgentInstallZipOptions = {}
+): Promise<number> {
+  const explicitMaxBatchBytes =
+    options.maxBatchBytes !== undefined &&
+    Number.isFinite(options.maxBatchBytes) &&
+    options.maxBatchBytes > 0
+      ? options.maxBatchBytes
+      : undefined;
+  const maxBatchBytes = explicitMaxBatchBytes ?? DEFAULT_ZIP_BATCH_MAX_BYTES;
+  const hardLimit = resolvePositiveByteLimit(
+    options.maxSingleRequestBytes,
+    CURRENT_AGENT_BODY_LIMIT_BYTES
+  );
+
+  if (zipBytes.byteLength > maxBatchBytes || zipBytes.byteLength > hardLimit) {
+    const plan = planZipBatches(zipBytes, maxBatchBytes, hardLimit);
+    if (plan && plan.batches.length > 0) {
+      let totalFileCount = 0;
+      let degradedToJsonIpc = false;
+      for (let i = 0; i < plan.batches.length; i++) {
+        const batch = plan.batches[i];
+        const batchBytes = buildZipBatch(zipBytes, batch);
+        if (batchBytes.byteLength > hardLimit) {
+          throw new Error('当前安装包超过桌面端单次请求硬上限，且无法拆分，无法安装。');
+        }
+        if (plan.batches.length > 1) {
+          options.onBatchProgress?.(i + 1, plan.batches.length, batchBytes.byteLength);
+          await yieldToUi();
+        }
+        if (degradedToJsonIpc) {
+          totalFileCount += await installZipViaTauriJsonIpc(addonsPath, batchBytes, options);
+          continue;
+        }
+        try {
+          totalFileCount += await invokeTauriRawInstallZip(addonsPath, batchBytes);
+        } catch (err) {
+          if (err instanceof RawIpcDegradedError) {
+            degradedToJsonIpc = true;
+            if (i === 0) {
+              return installZipViaTauriJsonIpc(addonsPath, zipBytes, options);
+            }
+            totalFileCount += await installZipViaTauriJsonIpc(addonsPath, batchBytes, options);
+            continue;
+          }
+          throw err;
+        }
+      }
+      return totalFileCount;
+    }
+
+    // plan === null（如 ZIP64 或损坏压缩包，无法按条目规划）
+    if (zipBytes.byteLength > hardLimit) {
+      throw new Error('当前安装包超过桌面端单次请求硬上限，且无法拆分，无法安装。');
+    }
+    if (explicitMaxBatchBytes !== undefined && zipBytes.byteLength > explicitMaxBatchBytes) {
+      throw new Error('当前安装包超过显式配置的批次上限，且无法拆分，无法安装。');
+    }
+  }
+
+  try {
+    return await invokeTauriRawInstallZip(addonsPath, zipBytes);
+  } catch (err) {
+    if (err instanceof RawIpcDegradedError) {
+      return installZipViaTauriJsonIpc(addonsPath, zipBytes, options);
+    }
+    throw err;
+  }
+}
+
+async function formatBridgeNetworkError(error: BridgeNetworkError): Promise<Error> {
+  // 区分“本地助手根本没连上”与“传到一半被对端重置（例如旧版助手超限）”
+  const reachable = await isAgentBridgeReachable();
+  if (!reachable) {
+    return new Error(
+      '无法连接到本地助手 (127.0.0.1:24642)，请确认本地助手或桌面客户端仍在运行后重试。'
+    );
+  }
+  const rawMsg = error.rawMessage;
+  return new Error(
+    `上传安装包到本地助手时连接中断（可能是安装包超过旧版助手单次上限或被安全软件拦截），请重试或升级至最新版桌面客户端${rawMsg ? `：${rawMsg}` : ''}`
+  );
+}
+
 async function postZipToAgent(
   addonsPath: string,
   zipBlob: Blob,
@@ -446,7 +743,7 @@ async function postZipToAgent(
     headers['X-Addons-Path'] = addonsPath;
   }
 
-  // 只有 fetch 本身失败（bridge 没起来 / 网络层错误）才回退到 IPC。
+  // 只有 fetch 本身失败（bridge 没起来 / 网络层错误）才允许上层回退到 IPC。
   // 服务端已经给出业务错误（比如解压失败）时再走一次 invoke 只会重复安装、
   // 并用 IPC 的错误信息盖掉真正的原因。
   let res: Response;
@@ -457,33 +754,8 @@ async function postZipToAgent(
       body: zipBlob,
     });
   } catch (error) {
-    // 桌面端的内置 bridge 未就绪时，≤32 MB 的小包仍可用 invoke 兜底；
-    // 大包宁可明确报错，也不要再走一次会让界面假死的 JSON 序列化。
-    if (isTauriEnv() && zipBlob.size <= 32 * 1024 * 1024) {
-      try {
-        const arrayBuffer = await zipBlob.arrayBuffer();
-        const zipBytes = Array.from(new Uint8Array(arrayBuffer));
-        const invokeRes = await invoke<{ success: boolean; fileCount: number }>('install_zip', {
-          addonsPath,
-          zipBytes,
-        });
-        return invokeRes.fileCount || 0;
-      } catch (invokeError) {
-        throw new Error(String(invokeError) || '安装插件失败');
-      }
-    }
-
-    // 区分“本地助手根本没连上”与“传到一半被对端重置（例如旧版助手超限）”
-    const reachable = await isAgentBridgeReachable();
-    if (!reachable) {
-      throw new Error(
-        '无法连接到本地助手 (127.0.0.1:24642)，请确认本地助手或桌面客户端仍在运行后重试。'
-      );
-    }
     const rawMsg = error instanceof Error ? error.message : String(error || '');
-    throw new Error(
-      `上传安装包到本地助手时连接中断（可能是安装包超过旧版助手单次上限或被安全软件拦截），请重试或升级至最新版桌面客户端${rawMsg ? `：${rawMsg}` : ''}`
-    );
+    throw new BridgeNetworkError(rawMsg);
   }
 
   if (!res.ok) {
@@ -508,11 +780,12 @@ async function postZipToAgent(
 }
 
 /**
- * Install addon ZIP directly via agent or Tauri IPC.
+ * Install addon ZIP directly via Tauri IPC (desktop) or local HTTP bridge (browser).
  *
- * 超过 96 MiB 的大包（如 OpenMap v0.8.14 已达 227.4 MiB）会自动零重压缩拆分为多个小包分批上传：
- * - 兼容所有历史版本本地助手（包括仅支持 200 MiB 上限的旧版）；
- * - 避免浏览器与 Rust 进程同时持有超大型请求体缓冲；
+ * 超过 96 MiB 的大包（如 OpenMap v0.8.14 已达 227.4 MiB）会自动零重压缩拆分为多个小包：
+ * - 新版桌面端（supportsRawInstallZip）直接走二进制 Raw Tauri IPC（`install_zip_raw`），完全不经过 127.0.0.1:24642；
+ * - 旧版桌面端（v1.0.7–v1.0.9）直接走分批兼容 JSON IPC（`install_zip`：普通批次 <= 4 MiB，不可拆单文件放行至 32 MiB 并告警），同样不经过 127.0.0.1:24642，彻底避免本地环回拦截与 HTTP/IPC 并发写竞争；
+ * - 浏览器端通过本地助手（127.0.0.1:24642）分批上传，兼容所有历史版本（包括仅支持 200 MiB 上限的旧版）；
  * - 所有 *.toc 文件放在最后一批，确保中途失败不提前改写本地版本号。
  */
 export async function agentInstallZip(
@@ -523,9 +796,46 @@ export async function agentInstallZip(
   return withAddonsInstallLock(addonsPath, async () => {
     const isAsciiOnly = /^[\x20-\x7E]*$/.test(addonsPath);
     const totalSize = zipData instanceof Blob ? zipData.size : zipData.byteLength;
-    const maxBatchBytes = options.maxBatchBytes ?? DEFAULT_ZIP_BATCH_MAX_BYTES;
+
+    if (isTauriEnv()) {
+      if (!lastAgentMeta) {
+        try {
+          const status = await invoke<AgentStatus>('ping');
+          if (status?.version) {
+            lastAgentMeta = {
+              version: status.version,
+              mode: status.mode,
+              maxBodyBytes: status.maxBodyBytes,
+              supportsRawInstallZip: status.supportsRawInstallZip,
+            };
+          }
+        } catch {
+          // ignore ping failure and continue with legacy JSON IPC
+        }
+      }
+
+      const zipBytes = await toUint8Array(zipData);
+      if (lastAgentMeta?.supportsRawInstallZip === true) {
+        const rawTransportOk = await probeTauriRawIpcSupport();
+        if (rawTransportOk) {
+          return installZipViaTauriRawIpc(addonsPath, zipBytes, options);
+        }
+      }
+      return installZipViaTauriJsonIpc(addonsPath, zipBytes, options);
+    }
+
+    const maxBatchBytes = resolvePositiveByteLimit(
+      options.maxBatchBytes,
+      DEFAULT_ZIP_BATCH_MAX_BYTES
+    );
+    const validExplicitMaxSingle =
+      options.maxSingleRequestBytes !== undefined &&
+      Number.isFinite(options.maxSingleRequestBytes) &&
+      options.maxSingleRequestBytes > 0
+        ? options.maxSingleRequestBytes
+        : undefined;
     const knownLimit =
-      options.maxSingleRequestBytes ??
+      validExplicitMaxSingle ??
       (lastAgentMeta ? resolveAgentBodyLimitBytes(lastAgentMeta) : undefined);
     const shouldProbeLimit =
       knownLimit === undefined &&
@@ -533,36 +843,42 @@ export async function agentInstallZip(
     const agentMeta = shouldProbeLimit ? await probeAgentPingMeta() : lastAgentMeta;
     const maxSingleRequestBytes = knownLimit ?? resolveAgentBodyLimitBytes(agentMeta);
 
-    if (totalSize > maxBatchBytes || totalSize > maxSingleRequestBytes) {
-      const zipBytes =
-        zipData instanceof Uint8Array
-          ? zipData
-          : zipData instanceof ArrayBuffer
-          ? new Uint8Array(zipData)
-          : new Uint8Array(await zipData.arrayBuffer());
-
-      const plan = planZipBatches(zipBytes, maxBatchBytes, maxSingleRequestBytes);
-      if (plan && plan.batches.length > 1) {
-        let totalFileCount = 0;
-        for (let i = 0; i < plan.batches.length; i++) {
-          const batch = plan.batches[i];
-          options.onBatchProgress?.(i + 1, plan.batches.length, batch.estimatedBytes);
-          const batchBytes = buildZipBatch(zipBytes, batch);
-          const batchBlob = new Blob([batchBytes], { type: 'application/zip' });
-          totalFileCount += await postZipToAgent(addonsPath, batchBlob, isAsciiOnly);
+    try {
+      if (totalSize > maxBatchBytes || totalSize > maxSingleRequestBytes) {
+        const zipBytes = await toUint8Array(zipData);
+        const plan = planZipBatches(zipBytes, maxBatchBytes, maxSingleRequestBytes);
+        if (plan && plan.batches.length > 0) {
+          let totalFileCount = 0;
+          for (let i = 0; i < plan.batches.length; i++) {
+            const batch = plan.batches[i];
+            const batchBytes = buildZipBatch(zipBytes, batch);
+            if (batchBytes.byteLength > maxSingleRequestBytes) {
+              throw new Error(
+                '安装包超过了本地客户端的单次请求上限（新版 256 MB，旧版 200 MB）：请更新客户端，或改用体积更小的安装包。'
+              );
+            }
+            if (plan.batches.length > 1) {
+              options.onBatchProgress?.(i + 1, plan.batches.length, batch.estimatedBytes);
+            }
+            const batchBlob = new Blob([batchBytes], { type: 'application/zip' });
+            totalFileCount += await postZipToAgent(addonsPath, batchBlob, isAsciiOnly);
+          }
+          return totalFileCount;
         }
-        return totalFileCount;
+        if (totalSize > maxSingleRequestBytes) {
+          throw new Error(
+            '当前安装包超过本地助手单次请求上限，且无法安全拆分，请更新客户端或改用体积更小的安装包。'
+          );
+        }
       }
+
+      return await postZipToAgent(addonsPath, toZipBlob(zipData), isAsciiOnly);
+    } catch (err) {
+      if (err instanceof BridgeNetworkError) {
+        throw await formatBridgeNetworkError(err);
+      }
+      throw err;
     }
-
-    const zipBlob =
-      zipData instanceof Blob
-        ? zipData
-        : zipData instanceof ArrayBuffer
-        ? new Blob([zipData], { type: 'application/zip' })
-        : new Blob([new Uint8Array(zipData)], { type: 'application/zip' });
-
-    return postZipToAgent(addonsPath, zipBlob, isAsciiOnly);
   });
 }
 

@@ -204,3 +204,37 @@ jobs:
       - name: Run ZIP splitter tests
         run: npm run test:zip
 
+      # 保障：桌面端在本地 bridge 不可达/被拦截时自动分批回退 Tauri IPC，新版直走 Raw IPC
+      - name: Run agent install tests
+        run: npm run test:agent
+
+  rust-bridge-check:
+    name: Rust 本地助手与桌面桥接校验
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo Dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            agent -> target
+            src-tauri -> target
+
+      - name: Prepare frontend dist placeholder for tauri-build
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force dist | Out-Null
+
+      # 保障：每次 PR 都真实编译并验证 Rust 侧的 Origin 白名单、PNA 预检头、路径解码与 Zip Slip 防护
+      - name: Run Rust tests (agent)
+        shell: pwsh
+        run: cargo test --manifest-path agent/Cargo.toml
+
+      - name: Run Rust tests (src-tauri)
+        shell: pwsh
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
