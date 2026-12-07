@@ -847,7 +847,7 @@ export async function agentInstallZip(
       if (totalSize > maxBatchBytes || totalSize > maxSingleRequestBytes) {
         const zipBytes = await toUint8Array(zipData);
         const plan = planZipBatches(zipBytes, maxBatchBytes, maxSingleRequestBytes);
-        if (plan && plan.batches.length > 1) {
+        if (plan && plan.batches.length > 0) {
           let totalFileCount = 0;
           for (let i = 0; i < plan.batches.length; i++) {
             const batch = plan.batches[i];
@@ -857,7 +857,9 @@ export async function agentInstallZip(
                 '安装包超过了本地客户端的单次请求上限（新版 256 MB，旧版 200 MB）：请更新客户端，或改用体积更小的安装包。'
               );
             }
-            options.onBatchProgress?.(i + 1, plan.batches.length, batch.estimatedBytes);
+            if (plan.batches.length > 1) {
+              options.onBatchProgress?.(i + 1, plan.batches.length, batch.estimatedBytes);
+            }
             const batchBlob = new Blob([batchBytes], { type: 'application/zip' });
             totalFileCount += await postZipToAgent(addonsPath, batchBlob, isAsciiOnly);
           }

@@ -379,8 +379,8 @@ export function planZipBatches(
   }
 
   const cdEnd = cdOffset + cdSize;
-  const decoder = new TextDecoder('utf-8');
-  const strictUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
+  const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
+  const strictUtf8Decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
   const utf8Encoder = new TextEncoder();
   const regularEntries: ZipEntrySlice[] = [];
   const tocEntries: ZipEntrySlice[] = [];

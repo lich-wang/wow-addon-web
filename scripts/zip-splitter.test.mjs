@@ -951,6 +951,25 @@ test('planZipBatches 拒绝拆分包含重复或规范化/Windows 冲突路径�
     { name: 'Addon/Addon.toc', data: '## Version: 1.0\n', flags: 0 },
   ]);
   assert.equal(planZipBatches(cp437TrueDupZip, 2500, 10000), null);
+
+  // UTF-8 文件名开头的 U+FEFF (BOM) 不应被解码器静默剥离而误判路径冲突
+  const bomDistinctZip = buildRawStoreZip([
+    { name: 'Addon/Core.lua', data: makeBytes(2200, 15) },
+    { name: '\uFEFFAddon/Core.lua', data: makeBytes(2200, 16) },
+    { name: 'Addon/Addon.toc', data: '## Version: 1.0\n' },
+  ]);
+  const bomPlan = planZipBatches(bomDistinctZip, 2500, 10000);
+  assert.ok(bomPlan && bomPlan.batches.length >= 2);
+  const bomNames = bomPlan.batches.flatMap((b) => b.entries.map((e) => e.fileName));
+  assert.ok(bomNames.includes('Addon/Core.lua'));
+  assert.ok(bomNames.includes('\uFEFFAddon/Core.lua'));
+
+  const bomTrueDupZip = buildRawStoreZip([
+    { name: '\uFEFFAddon/Core.lua', data: makeBytes(2200, 17) },
+    { name: '\uFEFFAddon/Core.lua', data: makeBytes(2200, 18) },
+    { name: 'Addon/Addon.toc', data: '## Version: 1.0\n' },
+  ]);
+  assert.equal(planZipBatches(bomTrueDupZip, 2500, 10000), null);
 });
 
 test('planZipBatches 拒绝拆分含 Unix 符号链接条目的归档以保留 Windows 目录链接类型，普通 Unix 文件正常拆批', () => {

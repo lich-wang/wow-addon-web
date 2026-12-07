@@ -1358,4 +1358,43 @@ test('纯浏览器环境遇到不可拆分（如重复路径）的大包时，�
   });
   assert.equal(okCount, 4);
   assert.equal(uploadCalls, 1);
+
+  // 3) 带有 10,000 B 归档注释的小 ZIP 在 maxBatchBytes/maxSingleRequestBytes 均为 6000 B 时，应发出重建后的唯一小批次（<= 6000 B）
+  const commentZip = new JSZip();
+  commentZip.file('Small/a.lua', 'print(1)\n', { compression: 'STORE' });
+  commentZip.file('Small/Small.toc', '## Version: 1.0\n', { compression: 'STORE' });
+  const largeCommentZip = await commentZip.generateAsync({
+    type: 'uint8array',
+    compression: 'STORE',
+    comment: 'C'.repeat(10000),
+  });
+  assert.ok(largeCommentZip.byteLength > 10000);
+
+  let rebuiltUploads = 0;
+  let uploadedSize = 0;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes('/api/install-zip')) {
+      rebuiltUploads++;
+      uploadedSize = init.body.size;
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return { success: true, fileCount: 3 };
+        },
+      };
+    }
+    throw new Error(`unexpected fetch: ${url}`);
+  };
+  const rebuiltCount = await agentInstallZip(
+    'C:\\Games\\WoW\\_forever_\\Interface\\AddOns',
+    largeCommentZip,
+    {
+      maxBatchBytes: 6000,
+      maxSingleRequestBytes: 6000,
+    }
+  );
+  assert.equal(rebuiltCount, 3);
+  assert.equal(rebuiltUploads, 1);
+  assert.ok(uploadedSize > 0 && uploadedSize <= 6000, `期望发送 <= 6000 B 的重建单批，实际 ${uploadedSize} B`);
 });
