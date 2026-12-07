@@ -451,7 +451,14 @@ export function planZipBatches(
       localHeaderOffset + LFH_FIXED_SIZE + lfhNameLen + lfhExtraLen
     );
 
-    const rawFileName = decoder.decode(cdRawNameBytes);
+    const cdMethod = view.getUint16(cursor + 10, true);
+    const lfhFlags = view.getUint16(localHeaderOffset + 6, true);
+    const lfhMethod = view.getUint16(localHeaderOffset + 8, true);
+
+    const rawFileName =
+      (flags & UTF8_FLAG) !== 0
+        ? decoder.decode(cdRawNameBytes)
+        : decodeCp437(cdRawNameBytes);
     const cdCommentCrcBytes = encodeZipCommentBytesForRustZip(
       cdRawCommentBytes,
       (flags & UTF8_FLAG) !== 0,
@@ -464,7 +471,10 @@ export function planZipBatches(
       cdCommentCrcBytes,
       strictUtf8Decoder
     );
-    const lfhRawName = decoder.decode(lfhRawNameBytes);
+    const lfhRawName =
+      (lfhFlags & UTF8_FLAG) !== 0
+        ? decoder.decode(lfhRawNameBytes)
+        : decodeCp437(lfhRawNameBytes);
     const lfhUnicode = inspectUnicodeExtraFields(
       lfhExtraBytes,
       lfhRawNameBytes,
@@ -473,9 +483,6 @@ export function planZipBatches(
     );
     const fileName = cdUnicode.effectiveName ?? rawFileName;
 
-    const cdMethod = view.getUint16(cursor + 10, true);
-    const lfhFlags = view.getUint16(localHeaderOffset + 6, true);
-    const lfhMethod = view.getUint16(localHeaderOffset + 8, true);
     if (
       firstEncryptedFileName === null &&
       (((flags | lfhFlags) & ENCRYPTED_FLAGS_MASK) !== 0 ||

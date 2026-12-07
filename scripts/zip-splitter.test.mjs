@@ -860,14 +860,14 @@ function buildRawStoreZip(entries) {
   const localParts = [];
   const cdParts = [];
   let offset = 0;
-  for (const { name, data } of entries) {
-    const nameBuf = Buffer.from(name, 'utf8');
+  for (const { name, data, flags = 0x0800 } of entries) {
+    const nameBuf = typeof name === 'string' ? Buffer.from(name, 'utf8') : Buffer.from(name);
     const dataBuf = Buffer.isBuffer(data) ? data : Buffer.from(data);
     const crc = crc32Bytes(dataBuf);
     const lfh = Buffer.alloc(30 + nameBuf.length);
     lfh.writeUInt32LE(0x04034b50, 0);
     lfh.writeUInt16LE(20, 4);
-    lfh.writeUInt16LE(0x0800, 6);
+    lfh.writeUInt16LE(flags, 6);
     lfh.writeUInt16LE(0, 8);
     lfh.writeUInt32LE(crc, 14);
     lfh.writeUInt32LE(dataBuf.length, 18);
@@ -879,7 +879,7 @@ function buildRawStoreZip(entries) {
     cdh.writeUInt32LE(0x02014b50, 0);
     cdh.writeUInt16LE(20, 4);
     cdh.writeUInt16LE(20, 6);
-    cdh.writeUInt16LE(0x0800, 8);
+    cdh.writeUInt16LE(flags, 8);
     cdh.writeUInt16LE(0, 10);
     cdh.writeUInt32LE(crc, 16);
     cdh.writeUInt32LE(dataBuf.length, 20);
@@ -902,7 +902,7 @@ function buildRawStoreZip(entries) {
   return new Uint8Array(Buffer.concat([...localParts, cdBuf, eocd]));
 }
 
-test('planZipBatches 拒绝拆分包含重复或规范化/Windows 冲突路径的归档，无冲突归档继续正常拆批', () => {
+test('planZipBatches 拒绝拆分包含重复或规范化/Windows 冲突路径的归档，仅 CP437 字节不同的无冲突归档继续正常拆批', () => {
   const dupNormalizedZip = buildRawStoreZip([
     { name: 'Addon/Core.lua', data: makeBytes(2200, 1) },
     { name: 'Addon/./Core.lua', data: makeBytes(2200, 2) },
@@ -925,4 +925,29 @@ test('planZipBatches 拒绝拆分包含重复或规范化/Windows 冲突路径�
   ]);
   const cleanPlan = planZipBatches(cleanZip, 2500, 10000);
   assert.ok(cleanPlan && cleanPlan.batches.length >= 2);
+
+  // 未设 UTF-8 位时，仅在 CP437 字节 0x82 ('é') 与 0x84 ('ä') 处不同的文件名不应被有损 UTF-8 解码误判为冲突
+  const prefix = Buffer.from('Addon/caf', 'ascii');
+  const suffix = Buffer.from('.bin', 'ascii');
+  const cp437E = Buffer.concat([prefix, Buffer.from([0x82]), suffix]);
+  const cp437A = Buffer.concat([prefix, Buffer.from([0x84]), suffix]);
+  const cp437Dot = Buffer.concat([Buffer.from('Addon/./caf', 'ascii'), Buffer.from([0x82]), suffix]);
+
+  const cp437DistinctZip = buildRawStoreZip([
+    { name: cp437E, data: makeBytes(2200, 8), flags: 0 },
+    { name: cp437A, data: makeBytes(2200, 9), flags: 0 },
+    { name: 'Addon/Addon.toc', data: '## Version: 1.0\n', flags: 0 },
+  ]);
+  const cp437Plan = planZipBatches(cp437DistinctZip, 2500, 10000);
+  assert.ok(cp437Plan && cp437Plan.batches.length >= 2);
+  const cp437Names = cp437Plan.batches.flatMap((b) => b.entries.map((e) => e.fileName));
+  assert.ok(cp437Names.includes('Addon/café.bin'));
+  assert.ok(cp437Names.includes('Addon/cafä.bin'));
+
+  const cp437TrueDupZip = buildRawStoreZip([
+    { name: cp437E, data: makeBytes(2200, 10), flags: 0 },
+    { name: cp437Dot, data: makeBytes(2200, 11), flags: 0 },
+    { name: 'Addon/Addon.toc', data: '## Version: 1.0\n', flags: 0 },
+  ]);
+  assert.equal(planZipBatches(cp437TrueDupZip, 2500, 10000), null);
 });

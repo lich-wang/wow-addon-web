@@ -220,7 +220,7 @@ git push origin feat/add-addon-search
 1. **桌面端不得经过 `127.0.0.1:24642` 安装插件**：
    - 桌面端（`isTauriEnv() === true`）安装插件时，一律直接走原生 Tauri IPC，严禁请求 `http://127.0.0.1:24642`（从而从根源上消除本地环回/PNA 拦截以及 HTTP 与 IPC 并发写同一目录的可能）：
      - 若 `ping` 返回 `supportsRawInstallZip: true`，需先通过 `probe_raw_ipc` 确认当前 WebView 实际支持二进制 Raw IPC，支持则走 `install_zip_raw`；若被降级为 `postMessage` 传输，自动切换至 `installZipViaTauriJsonIpc`。
-     - 兼容已发布旧版桌面端时，直接通过 `installZipViaTauriJsonIpc` 零重压缩拆批走 `invoke('install_zip')`（正常多条目批次严格 `<= 4 MiB`，所有 `*.toc` 置于最后一批；因不重压缩，处于 `(4 MiB, 32 MiB]` 区间的不可拆分单文件会单独隔离成单条目批次并输出告警，超过 `32 MiB` 硬上限的单文件直接拒绝）。
+     - 兼容已发布旧版桌面端时，直接通过 `installZipViaTauriJsonIpc` 零重压缩拆批走 `invoke('install_zip')`（所有 4 MiB / 32 MiB 边界均按重建后的子 ZIP 批次总字节数计算，含压缩数据、LFH、CD 与 EOCD：正常多条目批次严格 `<= 4 MiB`，所有 `*.toc` 置于最后一批；因不重压缩，单条目重建批次体积处于 `(4 MiB, 32 MiB]` 区间时会单独隔离成单条目批次并输出告警，超过 `32 MiB` 硬上限的单条目重建批次直接拒绝）。
    - 纯浏览器模式继续通过本地 HTTP Bridge（`127.0.0.1:24642`）分批上传。
 2. **本地 HTTP Bridge 严格 Origin 白名单与 PNA 预检**：
    - `src-tauri/src/bridge.rs` 与 `agent/src/main.rs` 启用 `.allow_private_network(true)` 时，必须同时在路由外层强制校验 `Origin` 白名单（仅放行 `https://wow.lich.tech`、`https://wow-addon-web.pages.dev`、`https://<subdomain>.wow-addon-web.pages.dev`、`tauri://localhost`、`http(s)://tauri.localhost` 及 `http://localhost[:port]` / `http://127.0.0.1[:port]`），禁止对任意来源放开写接口或返回 PNA 放行头。
