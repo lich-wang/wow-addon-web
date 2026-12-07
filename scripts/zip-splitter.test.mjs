@@ -860,7 +860,7 @@ function buildRawStoreZip(entries) {
   const localParts = [];
   const cdParts = [];
   let offset = 0;
-  for (const { name, data, flags = 0x0800 } of entries) {
+  for (const { name, data, flags = 0x0800, versionMadeBy = 20, externalAttrs = 0 } of entries) {
     const nameBuf = typeof name === 'string' ? Buffer.from(name, 'utf8') : Buffer.from(name);
     const dataBuf = Buffer.isBuffer(data) ? data : Buffer.from(data);
     const crc = crc32Bytes(dataBuf);
@@ -877,7 +877,7 @@ function buildRawStoreZip(entries) {
 
     const cdh = Buffer.alloc(46 + nameBuf.length);
     cdh.writeUInt32LE(0x02014b50, 0);
-    cdh.writeUInt16LE(20, 4);
+    cdh.writeUInt16LE(versionMadeBy, 4);
     cdh.writeUInt16LE(20, 6);
     cdh.writeUInt16LE(flags, 8);
     cdh.writeUInt16LE(0, 10);
@@ -885,6 +885,7 @@ function buildRawStoreZip(entries) {
     cdh.writeUInt32LE(dataBuf.length, 20);
     cdh.writeUInt32LE(dataBuf.length, 24);
     cdh.writeUInt16LE(nameBuf.length, 28);
+    cdh.writeUInt32LE(externalAttrs >>> 0, 38);
     cdh.writeUInt32LE(offset, 42);
     nameBuf.copy(cdh, 46);
 
@@ -950,4 +951,64 @@ test('planZipBatches 拒绝拆分包含重复或规范化/Windows 冲突路径�
     { name: 'Addon/Addon.toc', data: '## Version: 1.0\n', flags: 0 },
   ]);
   assert.equal(planZipBatches(cp437TrueDupZip, 2500, 10000), null);
+});
+
+test('planZipBatches 拒绝拆分含 Unix 符号链接条目的归档以保留 Windows 目录链接类型，普通 Unix 文件正常拆批', () => {
+  const unixMadeBy = (3 << 8) | 20;
+  const symlinkZip = buildRawStoreZip([
+    {
+      name: 'Addon/LinkToAssets',
+      data: Buffer.from('Assets', 'utf8'),
+      versionMadeBy: unixMadeBy,
+      externalAttrs: (0o120777 << 16) >>> 0,
+    },
+    {
+      name: 'Addon/Assets/',
+      data: Buffer.alloc(0),
+      versionMadeBy: unixMadeBy,
+      externalAttrs: (0o040755 << 16) >>> 0,
+    },
+    {
+      name: 'Addon/Assets/map.bin',
+      data: makeBytes(2500, 12),
+      versionMadeBy: unixMadeBy,
+      externalAttrs: (0o100644 << 16) >>> 0,
+    },
+    {
+      name: 'Addon/Addon.toc',
+      data: '## Version: 1.0\n',
+      versionMadeBy: unixMadeBy,
+      externalAttrs: (0o100644 << 16) >>> 0,
+    },
+  ]);
+  assert.equal(planZipBatches(symlinkZip, 1500, 10000), null);
+
+  const regularUnixZip = buildRawStoreZip([
+    {
+      name: 'Addon/Assets/',
+      data: Buffer.alloc(0),
+      versionMadeBy: unixMadeBy,
+      externalAttrs: (0o040755 << 16) >>> 0,
+    },
+    {
+      name: 'Addon/Assets/part1.bin',
+      data: makeBytes(2200, 13),
+      versionMadeBy: unixMadeBy,
+      externalAttrs: (0o100644 << 16) >>> 0,
+    },
+    {
+      name: 'Addon/Assets/part2.bin',
+      data: makeBytes(2200, 14),
+      versionMadeBy: unixMadeBy,
+      externalAttrs: (0o100644 << 16) >>> 0,
+    },
+    {
+      name: 'Addon/Addon.toc',
+      data: '## Version: 1.0\n',
+      versionMadeBy: unixMadeBy,
+      externalAttrs: (0o100644 << 16) >>> 0,
+    },
+  ]);
+  const regularPlan = planZipBatches(regularUnixZip, 2500, 10000);
+  assert.ok(regularPlan && regularPlan.batches.length >= 2);
 });

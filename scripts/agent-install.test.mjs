@@ -1228,9 +1228,11 @@ test('probe_raw_ipc 通过后若 install_zip_raw 运行时降级为 postMessage�
     assert.ok(Buffer.from(extracted.get(name)).equals(expected));
   }
 
-  // 2) 若原请求其实已在后端完成解压（仅响应丢失），postMessage 携带同一 x-install-batch-id 命中去重缓存后零 install_zip 重试直接成功
+  // 2) 若原请求已在后端完成解压（仅响应丢失），postMessage 携带同一 x-install-batch-id 命中去重缓存后零二次写入与零 install_zip 重试直接成功
   resetAgentStateForTests();
   let jsonFallbackCalls = 0;
+  let backendWriteCount = 0;
+  const completedBatches = new Map();
   const seenBatchIds = [];
   globalThis.window = {
     __TAURI_INTERNALS__: {
@@ -1247,10 +1249,19 @@ test('probe_raw_ipc 通过后若 install_zip_raw 运行时降级为 postMessage�
         }
         if (cmd === 'probe_raw_ipc') return true;
         if (cmd === 'install_zip_raw') {
-          seenBatchIds.push(options?.headers?.['x-install-batch-id']);
+          const batchId = options?.headers?.['x-install-batch-id'];
+          seenBatchIds.push(batchId);
+          // 模拟首次自定义协议写入成功但响应丢失，随后同一批次 ID 触发 postMessage 哨兵重发
+          if (!completedBatches.has(batchId)) {
+            backendWriteCount++;
+            completedBatches.set(batchId, originalFiles.size);
+          }
           const parsed = JSON.parse(simulateTauriPostMessageJson(args));
           assert.deepEqual(parsed.payload, { __rawIpcDegraded: true });
-          return { success: true, fileCount: originalFiles.size };
+          if (completedBatches.has(batchId)) {
+            return { success: true, fileCount: completedBatches.get(batchId) };
+          }
+          throw 'RAW_IPC_DEGRADED';
         }
         if (cmd === 'install_zip') {
           jsonFallbackCalls++;
@@ -1262,6 +1273,7 @@ test('probe_raw_ipc 通过后若 install_zip_raw 运行时降级为 postMessage�
   };
   const dedupCount = await agentInstallZip('C:\\Games\\WoW\\_forever_\\Interface\\AddOns', zipBytes);
   assert.equal(dedupCount, originalFiles.size);
+  assert.equal(backendWriteCount, 1);
   assert.equal(jsonFallbackCalls, 0);
   assert.ok(seenBatchIds[0]);
 });
@@ -1302,4 +1314,48 @@ test('旧版 JSON IPC 遇到超过 4 MiB 且含重复冲突路径的 ZIP 时，�
     /无法按 4\.0 MB 上限拆分为旧版桌面端兼容小包/
   );
   assert.equal(installZipCalled, false);
+});
+
+test('纯浏览器环境遇到不可拆分（如重复路径）的大包时，超限则 POST 前拒绝，未超单请求上限时直接整包上传', async () => {
+  const dupZip = buildRawStoreZipForAgentTests([
+    { name: 'Addon/Core.lua', data: makeBytes(2200, 1) },
+    { name: 'Addon/./Core.lua', data: makeBytes(2200, 2) },
+    { name: 'Addon/Core.lua', data: makeBytes(2200, 3) },
+    { name: 'Addon/Addon.toc', data: '## Version: 1.0\n' },
+  ]);
+  assert.ok(dupZip.byteLength > 6000);
+
+  let uploadCalls = 0;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes('/api/install-zip')) {
+      uploadCalls++;
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return { success: true, fileCount: 4, uploadedSize: init.body.size };
+        },
+      };
+    }
+    throw new Error(`unexpected fetch: ${url}`);
+  };
+
+  // 1) 原包超过单请求上限 3000 B 且 planZipBatches 返回 null：必须在 POST 前直接拒绝
+  await assert.rejects(
+    () =>
+      agentInstallZip('C:\\Games\\WoW\\_forever_\\Interface\\AddOns', dupZip, {
+        maxBatchBytes: 2500,
+        maxSingleRequestBytes: 3000,
+      }),
+    /单次请求上限/
+  );
+  assert.equal(uploadCalls, 0);
+
+  // 2) 原包虽大于 maxBatchBytes (2500 B)，但仍在 maxSingleRequestBytes (20000 B) 内：允许直接整包上传一次
+  const okCount = await agentInstallZip('C:\\Games\\WoW\\_forever_\\Interface\\AddOns', dupZip, {
+    maxBatchBytes: 2500,
+    maxSingleRequestBytes: 20000,
+  });
+  assert.equal(okCount, 4);
+  assert.equal(uploadCalls, 1);
 });

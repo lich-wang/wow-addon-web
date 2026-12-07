@@ -851,12 +851,22 @@ export async function agentInstallZip(
           let totalFileCount = 0;
           for (let i = 0; i < plan.batches.length; i++) {
             const batch = plan.batches[i];
-            options.onBatchProgress?.(i + 1, plan.batches.length, batch.estimatedBytes);
             const batchBytes = buildZipBatch(zipBytes, batch);
+            if (batchBytes.byteLength > maxSingleRequestBytes) {
+              throw new Error(
+                '安装包超过了本地客户端的单次请求上限（新版 256 MB，旧版 200 MB）：请更新客户端，或改用体积更小的安装包。'
+              );
+            }
+            options.onBatchProgress?.(i + 1, plan.batches.length, batch.estimatedBytes);
             const batchBlob = new Blob([batchBytes], { type: 'application/zip' });
             totalFileCount += await postZipToAgent(addonsPath, batchBlob, isAsciiOnly);
           }
           return totalFileCount;
+        }
+        if (totalSize > maxSingleRequestBytes) {
+          throw new Error(
+            '当前安装包超过本地助手单次请求上限，且无法安全拆分，请更新客户端或改用体积更小的安装包。'
+          );
         }
       }
 

@@ -29,6 +29,8 @@ const UTF8_FLAG = 0x0800;
 const ENCRYPTED_FLAGS_MASK = 0x0001 | 0x0040;
 const AES_COMPRESSION_METHOD = 99;
 const ZIP64_EXTRA_ID = 0x0001;
+const ZIP_SYSTEM_UNIX = 3;
+const UNIX_SYMLINK_MODE = 0o120000;
 const NTFS_EXTRA_ID = 0x000a;
 const EXTENDED_TIMESTAMP_EXTRA_ID = 0x5455;
 const UNICODE_PATH_EXTRA_ID = 0x7075;
@@ -388,12 +390,14 @@ export function planZipBatches(
   let firstUnsafePath: string | null = null;
   const seenPathKeys = new Map<string, boolean>();
   let hasDuplicateEntryPath = false;
+  let hasSymlinkEntry = false;
 
   let cursor = cdOffset;
   for (let i = 0; i < totalEntries; i++) {
     if (cursor + CD_FIXED_SIZE > cdEnd) return null;
     if (view.getUint32(cursor, true) !== CD_SIGNATURE) return null;
 
+    const versionMadeBy = view.getUint16(cursor + 4, true);
     const flags = view.getUint16(cursor + 8, true);
     const crc32 = view.getUint32(cursor + 16, true);
     const compressedSize = view.getUint32(cursor + 20, true);
@@ -401,7 +405,14 @@ export function planZipBatches(
     const nameLen = view.getUint16(cursor + 28, true);
     const extraLen = view.getUint16(cursor + 30, true);
     const commentLen = view.getUint16(cursor + 32, true);
+    const externalAttrs = view.getUint32(cursor + 38, true);
     const localHeaderOffset = view.getUint32(cursor + 42, true);
+    if (
+      (versionMadeBy >>> 8) === ZIP_SYSTEM_UNIX &&
+      ((externalAttrs >>> 16) & UNIX_SYMLINK_MODE) === UNIX_SYMLINK_MODE
+    ) {
+      hasSymlinkEntry = true;
+    }
 
     if (
       compressedSize === 0xffffffff ||
@@ -576,7 +587,7 @@ export function planZipBatches(
       `安装包包含不安全的相对路径 "${firstUnsafePath}"，已中止安装。`
     );
   }
-  if (hasDuplicateEntryPath) {
+  if (hasDuplicateEntryPath || hasSymlinkEntry) {
     return null;
   }
 

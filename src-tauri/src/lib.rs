@@ -140,6 +140,52 @@ fn is_raw_ipc_degraded_sentinel(body: &tauri::ipc::InvokeBody) -> bool {
     )
 }
 
+enum RawInstallBody {
+    DegradedSentinel,
+    ZipBytes(Vec<u8>),
+}
+
+fn parse_raw_install_body(body: &tauri::ipc::InvokeBody) -> Result<RawInstallBody, String> {
+    if is_raw_ipc_degraded_sentinel(body) {
+        Ok(RawInstallBody::DegradedSentinel)
+    } else {
+        extract_zip_bytes_from_body(body).map(RawInstallBody::ZipBytes)
+    }
+}
+
+async fn execute_install_zip_raw(
+    target_dir: PathBuf,
+    parsed_body: RawInstallBody,
+    batch_id: Option<String>,
+) -> Result<Value, String> {
+    match parsed_body {
+        RawInstallBody::DegradedSentinel => {
+            let cached = tokio::task::spawn_blocking(move || {
+                bridge::lookup_completed_batch(batch_id.as_deref())
+            })
+            .await
+            .map_err(|e| format!("查询批次状态失败: {}", e))?;
+            if let Some(file_count) = cached {
+                return Ok(json!({ "success": true, "fileCount": file_count }));
+            }
+            Err(
+                "RAW_IPC_DEGRADED: Raw IPC 通道已降级为 postMessage，已阻止大包整包 JSON 序列化"
+                    .to_string(),
+            )
+        }
+        RawInstallBody::ZipBytes(zip_bytes) => {
+            let file_count = tokio::task::spawn_blocking(move || {
+                bridge::extract_zip_bytes_dedup(&target_dir, &zip_bytes, batch_id.as_deref())
+            })
+            .await
+            .map_err(|e| format!("解压任务执行失败: {}", e))?
+            .map_err(|(_, msg)| msg)?;
+
+            Ok(json!({ "success": true, "fileCount": file_count }))
+        }
+    }
+}
+
 #[tauri::command]
 fn probe_raw_ipc(request: tauri::ipc::Request<'_>) -> bool {
     matches!(request.body(), tauri::ipc::InvokeBody::Raw(_))
@@ -167,33 +213,10 @@ async fn install_zip_raw(request: tauri::ipc::Request<'_>) -> Result<Value, Stri
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
-    if is_raw_ipc_degraded_sentinel(request.body()) {
-        drop(request);
-        let cached = tokio::task::spawn_blocking(move || {
-            bridge::lookup_completed_batch(batch_id.as_deref())
-        })
-        .await
-        .map_err(|e| format!("查询批次状态失败: {}", e))?;
-        if let Some(file_count) = cached {
-            return Ok(json!({ "success": true, "fileCount": file_count }));
-        }
-        return Err(
-            "RAW_IPC_DEGRADED: Raw IPC 通道已降级为 postMessage，已阻止大包整包 JSON 序列化"
-                .to_string(),
-        );
-    }
-
-    let zip_bytes = extract_zip_bytes_from_body(request.body())?;
+    let parsed_body = parse_raw_install_body(request.body())?;
     drop(request);
 
-    let file_count = tokio::task::spawn_blocking(move || {
-        bridge::extract_zip_bytes_dedup(&target_dir, &zip_bytes, batch_id.as_deref())
-    })
-    .await
-    .map_err(|e| format!("解压任务执行失败: {}", e))?
-    .map_err(|(_, msg)| msg)?;
-
-    Ok(json!({ "success": true, "fileCount": file_count }))
+    execute_install_zip_raw(target_dir, parsed_body, batch_id).await
 }
 
 #[tauri::command]
@@ -225,9 +248,18 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{decode_percent_utf8, extract_zip_bytes_from_body, is_raw_ipc_degraded_sentinel};
+    use super::{
+        decode_percent_utf8, execute_install_zip_raw, extract_zip_bytes_from_body,
+        is_raw_ipc_degraded_sentinel, parse_raw_install_body,
+    };
     use serde_json::json;
+    use std::{
+        fs,
+        io::{Cursor, Write},
+        time::{SystemTime, UNIX_EPOCH},
+    };
     use tauri::ipc::InvokeBody;
+    use zip::write::SimpleFileOptions;
 
     #[test]
     fn decode_percent_utf8_handles_chinese_paths_and_invalid_inputs() {
@@ -267,5 +299,65 @@ mod tests {
         }))));
         assert!(!is_raw_ipc_degraded_sentinel(&InvokeBody::Json(json!([1, 2, 3]))));
         assert!(!is_raw_ipc_degraded_sentinel(&InvokeBody::Raw(vec![1, 2, 3])));
+    }
+
+    #[tokio::test]
+    async fn execute_install_zip_raw_deduplicates_degraded_sentinel_and_rejects_unknown_batch() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "wow-addon-manager-raw-sentinel-{}-{}",
+            std::process::id(),
+            nanos
+        ));
+        fs::create_dir_all(&dir).unwrap();
+
+        let mut buf = Vec::new();
+        {
+            let mut writer = zip::ZipWriter::new(Cursor::new(&mut buf));
+            writer
+                .start_file("OpenMap/OpenMap.toc", SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(b"v1").unwrap();
+            writer.finish().unwrap();
+        }
+
+        let batch_id = format!("raw-sentinel-{}-{}", std::process::id(), nanos);
+        let parsed_raw = parse_raw_install_body(&InvokeBody::Raw(buf)).unwrap();
+        let first = execute_install_zip_raw(dir.clone(), parsed_raw, Some(batch_id.clone()))
+            .await
+            .unwrap();
+        assert_eq!(first["fileCount"], json!(1));
+
+        let toc_path = dir.join("OpenMap").join("OpenMap.toc");
+        assert_eq!(fs::read_to_string(&toc_path).unwrap(), "v1");
+        fs::write(&toc_path, "sentinel-after-first-write").unwrap();
+
+        // 相同批次 ID 收到 postMessage 降级哨兵时必须直接命中完成缓存，绝不二次写入覆盖磁盘文件
+        let parsed_sentinel =
+            parse_raw_install_body(&InvokeBody::Json(json!({ "__rawIpcDegraded": true })))
+                .unwrap();
+        let dedup = execute_install_zip_raw(dir.clone(), parsed_sentinel, Some(batch_id.clone()))
+            .await
+            .unwrap();
+        assert_eq!(dedup["fileCount"], json!(1));
+        assert_eq!(
+            fs::read_to_string(&toc_path).unwrap(),
+            "sentinel-after-first-write"
+        );
+
+        // 未知批次 ID 收到降级哨兵时必须返回 RAW_IPC_DEGRADED，以便前端回退至 <= 4 MiB JSON 分批
+        let unknown_id = format!("{}-unknown", batch_id);
+        let parsed_unknown =
+            parse_raw_install_body(&InvokeBody::Json(json!({ "__rawIpcDegraded": true })))
+                .unwrap();
+        let err = execute_install_zip_raw(dir.clone(), parsed_unknown, Some(unknown_id))
+            .await
+            .unwrap_err();
+        assert!(err.contains("RAW_IPC_DEGRADED"), "unexpected err: {err}");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
