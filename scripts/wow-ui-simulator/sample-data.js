@@ -219,5 +219,32 @@ WoWF_Data = {
   news = {
     { date = "2026-01-01", title = "样例公告：暴风城修复", summary = "在暴风城 (50.4, 66.4) 修复了若干问题。" },
   },
+  bisGuides = {
+    meta = { source = "sample", updatedAt = "2026-12-08" },
+    statLabels = { ["Critical Strike"] = "暴击", ["Spell Power"] = "法术强度", Intellect = "智力", Hit = "命中" },
+    groups = { ["dungeon:scholomance"] = { n = "通灵学院", lv = "57–60 级" } },
+    sets = {},
+    items = {
+      ["226935"] = { n = "巫师头冠", q = 4, ilvl = 60, slot = "Head", statStr = "+25 智力 · +1% 暴击 · +21 法术强度", stats = { { "Intellect", 25 }, { "Critical Strike", 1 }, { "Spell Power", 21 } }, src = { both = { t = "T0.5 任务", s = "最好的留在最后 · 铁炉堡", lv = 60 } } },
+      ["13964"] = { n = "女巫之刃", q = 3, ilvl = 62, slot = "Weapon", statStr = "+9 智力 · +14 法术强度", stats = { { "Intellect", 9 }, { "Spell Power", 14 } }, src = { both = { t = "掉落", s = "黑暗院长加丁 · 通灵学院", g = "dungeon:scholomance", lv = 57 } } },
+    },
+    chains = {},
+    classes = {
+      MAGE = {
+        specs = {
+          frost = {
+            name = "冰霜",
+            weights = { { "Critical Strike", 7.98 }, { "Spell Power", 1 }, { "Intellect", 0.37 } },
+            hitWeight = 14,
+            bands = {
+              ["20"] = { ["alliance|all"] = { bis = { Head = 226935, Weapon = 13964 }, alts = { Head = { 226935 }, Weapon = { 13964 } } } },
+              ["60"] = { ["alliance|all"] = { bis = { Head = 226935, Weapon = 13964 }, alts = { Head = { 226935 }, Weapon = { 13964 } } } },
+            },
+            timeline = { ["alliance|all"] = { ["10"] = { Head = 226935, Weapon = 13964 } } },
+          },
+        },
+      },
+    },
+  },
 }
 `;

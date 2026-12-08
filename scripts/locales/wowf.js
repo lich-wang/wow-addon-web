@@ -17,6 +17,11 @@ const REPUTATION_DATA = JSON.parse(
   fs.readFileSync(path.join(WOWF_LOCALES_DIR, 'wowf-reputation-data.json'), 'utf8')
 );
 
+// 全职业全天赋 BiS 配装快照（由 scripts/generate-bis-data.mjs 生成）
+const BIS_DATA = JSON.parse(
+  fs.readFileSync(path.join(WOWF_LOCALES_DIR, 'wowf-bis-data.json'), 'utf8')
+);
+
 function readWoWFLuaFile(filename) {
   return fs.readFileSync(path.join(WOWF_ADDON_DIR, filename), 'utf8').replace(/\r\n|\r/g, '\n');
 }
@@ -38,7 +43,7 @@ function getAutoWowfVersion(rev = 'HEAD') {
   try {
     const raw = execFileSync(
       'git',
-      ['rev-list', '--count', rev, '--', 'scripts/locales/wowf.js', 'scripts/locales/wowf-dataset.json', 'addons/WoWF'],
+      ['rev-list', '--count', rev, '--', 'scripts/locales/wowf.js', 'scripts/locales/wowf-dataset.json', 'scripts/locales/wowf-bis-data.json', 'addons/WoWF'],
       { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
     ).trim();
     const count = Number.parseInt(raw, 10);
@@ -3278,6 +3283,7 @@ async function buildWoWFDataset(cacheDir, _getHeaders, questieSource = null) {
     foreverSystems: FOREVER_SYSTEMS_DATA,
     factionQuests: FACTION_QUESTS_DATA,
     reputationGuides: REPUTATION_DATA,
+    bisGuides: BIS_DATA,
     news,
   };
   if (useSnapshotOnly && prevalidatedSnapshot) {
@@ -3328,27 +3334,70 @@ function generateWoWFToc(version, updatedAt, dataset) {
 
 Data.lua
 CraftArb.lua
+BisGuide.lua
 WoWF.lua
 `;
+}
+
+/**
+ * 将大体积只读查找表序列化为紧凑单行 Lua 字面量，避免产生数万行缩进膨胀
+ * @param {any} val
+ * @returns {string}
+ */
+function toCompactLuaValue(val) {
+  if (val === null || val === undefined) return 'nil';
+  if (typeof val === 'boolean') return val ? 'true' : 'false';
+  if (typeof val === 'number') return Number.isFinite(val) ? String(val) : '0';
+  if (typeof val === 'string') {
+    const escaped = val
+      .replace(/\\/g, '\\\\')
+      .replace(/"/g, '\\"')
+      .replace(/\r/g, '')
+      .replace(/\n/g, '\\n');
+    return `"${escaped}"`;
+  }
+  if (Array.isArray(val)) {
+    return `{${val.map(toCompactLuaValue).join(',')}}`;
+  }
+  if (typeof val === 'object') {
+    const parts = [];
+    for (const [k, v] of Object.entries(val)) {
+      if (v === undefined || v === null) continue;
+      const isSimpleIdent = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(k);
+      const luaKey = isSimpleIdent ? k : `["${k.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"]`;
+      parts.push(`${luaKey}=${toCompactLuaValue(v)}`);
+    }
+    return `{${parts.join(',')}}`;
+  }
+  return 'nil';
 }
 
 /**
  * 生成 WoWF/Data.lua 文件内容
  */
 function generateWoWFDataLua(dataset) {
-  return `-- Auto-generated from local dataset snapshot (DB v${dataset.meta.dbVersion} @ ${dataset.meta.updatedAt})
-WoWF_Data = ${toLuaValue(dataset, 0)}
+  const { bisGuides, ...rest } = dataset;
+  let out = `-- Auto-generated from local dataset snapshot (DB v${dataset.meta.dbVersion} @ ${dataset.meta.updatedAt})
+WoWF_Data = ${toLuaValue(rest, 0)}
 `;
+  if (bisGuides && typeof bisGuides === 'object') {
+    const { items, chains, classes, ...bisMeta } = bisGuides;
+    out += `WoWF_Data.bisGuides = ${toCompactLuaValue(bisMeta)}\n`;
+    if (items) out += `WoWF_Data.bisGuides.items = ${toCompactLuaValue(items)}\n`;
+    if (chains) out += `WoWF_Data.bisGuides.chains = ${toCompactLuaValue(chains)}\n`;
+    if (classes) out += `WoWF_Data.bisGuides.classes = ${toCompactLuaValue(classes)}\n`;
+  }
+  return out;
 }
 
 /**
- * 把插件的三份 Lua 写入网页百科用到的静态目录。
+ * 把插件的四份 Lua 写入网页百科用到的静态目录。
  *
  * 网页「无限百科」页面直接读这些文件，而不是去抓 wowf.zip：
  * .zip 链接常被下载器（迅雷等）浏览器扩展拦截，fetch 会拿到空响应。
  *
  * @param {string} wikiDir 目标目录（通常是 public/wiki）
- * @param {{ dataLua: string, coreLua: string, craftLua: string }} assets
+ * @param {{ dataLua: string, coreLua: string, craftLua: string, bisLua: string }} assets
  */
 function writeWikiAssets(wikiDir, assets) {
   fs.mkdirSync(wikiDir, { recursive: true });
@@ -3356,6 +3405,7 @@ function writeWikiAssets(wikiDir, assets) {
     ['data.lua', assets.dataLua],
     ['core.lua', assets.coreLua],
     ['craftarb.lua', assets.craftLua],
+    ['bisguide.lua', assets.bisLua],
   ];
   // 先全部写临时文件，再统一重命名：中途失败时旧文件保持完整，
   // 下游按修改时间复用资源时不会把“写了一半”的产物当成有效内容。
@@ -3403,6 +3453,7 @@ export async function buildWoFWikiAssets(publicDir, cacheDir) {
     dataLua: generateWoWFDataLua(dataset),
     coreLua: readWoWFLuaFile('WoWF.lua'),
     craftLua: readWoWFLuaFile('CraftArb.lua'),
+    bisLua: readWoWFLuaFile('BisGuide.lua'),
   });
   return wikiDir;
 }
@@ -3421,6 +3472,7 @@ export async function buildWoWFAddon(outputDir, cacheDir, _getHeaders, questieDb
   // 版本号基于打包开始时的提交计算，确保与本次读到的快照/源码属于同一提交
   const buildVersion = getAutoWowfVersion(headSnapshot || 'HEAD');
   const craftLuaContent = readWoWFLuaFile('CraftArb.lua');
+  const bisLuaContent = readWoWFLuaFile('BisGuide.lua');
   const coreLuaContent = readWoWFLuaFile('WoWF.lua');
 
   console.log('Building 巫妖王的无限百科 from local dataset snapshot (no network access)...');
@@ -3443,6 +3495,7 @@ export async function buildWoWFAddon(outputDir, cacheDir, _getHeaders, questieDb
   zip.file('WoWF/WoWF.toc', tocContent);
   zip.file('WoWF/Data.lua', dataLuaContent);
   zip.file('WoWF/CraftArb.lua', craftLuaContent);
+  zip.file('WoWF/BisGuide.lua', bisLuaContent);
   zip.file('WoWF/WoWF.lua', coreLuaContent);
 
   const outPath = path.join(outputDir, 'wowf.zip');
@@ -3458,7 +3511,7 @@ export async function buildWoWFAddon(outputDir, cacheDir, _getHeaders, questieDb
   // Wiki 资源属于附加产物：写入失败只告警，不能让 zip 收尾、TOC 校验与版本清单写盘被跳过。
   // npm 的 prebuild 钩子会在构建前端时再生成一次，缺文件也能自愈。
   try {
-    writeWikiAssets(wikiDir, { dataLua: dataLuaContent, coreLua: coreLuaContent, craftLua: craftLuaContent });
+    writeWikiAssets(wikiDir, { dataLua: dataLuaContent, coreLua: coreLuaContent, craftLua: craftLuaContent, bisLua: bisLuaContent });
   } catch (err) {
     console.warn(`[!] 网页百科资源写入失败（不影响插件包）：${err.message}`);
   }

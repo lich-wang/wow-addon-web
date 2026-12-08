@@ -1,0 +1,1247 @@
+-- ============================================================================
+-- WoWF BisGuide · 全职业全天赋 BiS 配装与下一件推荐引擎
+-- 数据源：WoWF_Data.bisGuides（来自 wowhandbook.com 离线快照）
+-- 职责：扫描玩家当前穿戴装备、背包与银行缓存，结合职业/等级/阵营/天赋/专业
+--       计算属性加权评分差距、套装阈值与副本收益排行，推荐下一个最值得获取的装备
+-- 本文件只做数据与计算，不创建任何界面元素；界面在 WoWF.lua 的「BiS配装」与「智能匹配」页
+-- ============================================================================
+
+local Bis = {}
+WoWF_BisGuide = Bis
+WoWFDB = WoWFDB or {}
+
+Bis.VERSION = 1
+
+local type, tonumber, tostring, pairs, ipairs, pcall = type, tonumber, tostring, pairs, ipairs, pcall
+local floor, max, min, abs = math.floor, math.max, math.min, math.abs
+local tinsert, tsort, tconcat = table.insert, table.sort, table.concat
+local format, lower, find, match = string.format, string.lower, string.find, string.match
+
+local SLOT_DEFS = {
+  { key = "Head",     inv = 1,  zh = "头部" },
+  { key = "Neck",     inv = 2,  zh = "颈部" },
+  { key = "Shoulder", inv = 3,  zh = "肩部" },
+  { key = "Back",     inv = 15, zh = "背部" },
+  { key = "Chest",    inv = 5,  zh = "胸部" },
+  { key = "Wrist",    inv = 9,  zh = "手腕" },
+  { key = "Hands",    inv = 10, zh = "手" },
+  { key = "Waist",    inv = 6,  zh = "腰部" },
+  { key = "Legs",     inv = 7,  zh = "腿部" },
+  { key = "Feet",     inv = 8,  zh = "脚" },
+  { key = "Finger1",  inv = 11, zh = "戒指 1", altKey = "Finger" },
+  { key = "Finger2",  inv = 12, zh = "戒指 2", altKey = "Finger" },
+  { key = "Trinket1", inv = 13, zh = "饰品 1", altKey = "Trinket" },
+  { key = "Trinket2", inv = 14, zh = "饰品 2", altKey = "Trinket" },
+  { key = "Weapon",   inv = 16, zh = "武器" },
+  { key = "OffHand",  inv = 17, zh = "副手" },
+  { key = "Ranged",   inv = 18, zh = "远程" },
+}
+
+local SLOT_BY_KEY = {}
+for _, def in ipairs(SLOT_DEFS) do
+  SLOT_BY_KEY[def.key] = def
+end
+
+-- 职业+中文专精名 -> wowhandbook specKey 显式映射（避免数组顺序不一致导致错配）
+local SPEC_NAME_TO_KEY = {
+  WARRIOR = {
+    ["武器"] = "arms",
+    ["狂怒"] = "fury",
+    ["狂暴"] = "fury",
+    ["防护"] = "protection",
+  },
+  PALADIN = {
+    ["神圣"] = "holy",
+    ["奶骑"] = "holy",
+    ["防护"] = "protection",
+    ["防骑"] = "protection",
+    ["惩戒"] = "retribution",
+  },
+  HUNTER = {
+    ["野兽控制"] = "beast-mastery",
+    ["兽王"] = "beast-mastery",
+    ["射击"] = "marksmanship",
+    ["生存"] = "survival",
+  },
+  ROGUE = {
+    ["奇袭"] = "assassination",
+    ["刺杀"] = "assassination",
+    ["战斗"] = "combat",
+    ["敏锐"] = "subtlety",
+  },
+  PRIEST = {
+    ["戒律"] = "discipline",
+    ["神圣"] = "holy",
+    ["暗影魔法"] = "shadow",
+    ["暗影"] = "shadow",
+    ["暗牧"] = "shadow",
+  },
+  SHAMAN = {
+    ["元素战斗"] = "elemental",
+    ["元素"] = "elemental",
+    ["增强"] = "enhancement",
+    ["恢复"] = "restoration",
+  },
+  MAGE = {
+    ["奥术"] = "arcane",
+    ["火焰"] = "fire",
+    ["冰霜"] = "frost",
+  },
+  WARLOCK = {
+    ["痛苦"] = "affliction",
+    ["恶魔学识"] = "demonology",
+    ["恶魔"] = "demonology",
+    ["毁灭"] = "destruction",
+  },
+  DRUID = {
+    ["平衡"] = "balance",
+    ["野性战斗 · 伤害输出"] = "feral-cat",
+    ["野性输出"] = "feral-cat",
+    ["猫德"] = "feral-cat",
+    ["野性战斗 · 坦克"] = "feral-bear",
+    ["野性坦克"] = "feral-bear",
+    ["熊坦"] = "feral-bear",
+    ["恢复"] = "restoration",
+  },
+}
+
+local WOW_STAT_TO_BIS = {
+  ITEM_MOD_STRENGTH_SHORT = "Strength",
+  ITEM_MOD_AGILITY_SHORT = "Agility",
+  ITEM_MOD_STAMINA_SHORT = "Stamina",
+  ITEM_MOD_INTELLECT_SHORT = "Intellect",
+  ITEM_MOD_SPIRIT_SHORT = "Spirit",
+  ITEM_MOD_ATTACK_POWER_SHORT = "Attack Power",
+  ITEM_MOD_RANGED_ATTACK_POWER_SHORT = "Ranged Attack Power",
+  ITEM_MOD_SPELL_POWER_SHORT = "Spell Power",
+  ITEM_MOD_SPELL_DAMAGE_DONE_SHORT = "Spell Power",
+  ITEM_MOD_SPELL_HEALING_DONE_SHORT = "Healing",
+  ITEM_MOD_HIT_RATING_SHORT = "Hit",
+  ITEM_MOD_HIT_SPELL_RATING_SHORT = "Hit",
+  ITEM_MOD_HIT_MELEE_RATING_SHORT = "Hit",
+  ITEM_MOD_HIT_RANGED_RATING_SHORT = "Ranged Hit",
+  ITEM_MOD_CRIT_RATING_SHORT = "Critical Strike",
+  ITEM_MOD_CRIT_SPELL_RATING_SHORT = "Critical Strike",
+  ITEM_MOD_CRIT_MELEE_RATING_SHORT = "Critical Strike",
+  ITEM_MOD_CRIT_RANGED_RATING_SHORT = "Ranged Crit",
+  ITEM_MOD_HASTE_RATING_SHORT = "Haste",
+  ITEM_MOD_DEFENSE_SKILL_RATING_SHORT = "Defense",
+  ITEM_MOD_DODGE_RATING_SHORT = "Dodge",
+  ITEM_MOD_PARRY_RATING_SHORT = "Parry",
+  ITEM_MOD_BLOCK_RATING_SHORT = "Block",
+  ITEM_MOD_BLOCK_VALUE_SHORT = "Block Value",
+  ITEM_MOD_EXPERTISE_RATING_SHORT = "Expertise",
+  ITEM_MOD_SPELL_PENETRATION_SHORT = "Spell Penetration",
+  ITEM_MOD_POWER_REGEN0_SHORT = "Mana per 5 sec",
+  ITEM_MOD_ARMOR_SHORT = "Armor",
+  RESISTANCE0_NAME = "Armor",
+}
+
+local SCHOOL_STAT_TO_NAME = {
+  ["Arcane Damage"] = "Arcane",
+  ["Fire Damage"] = "Fire",
+  ["Frost Damage"] = "Frost",
+  ["Shadow Damage"] = "Shadow",
+  ["Nature Damage"] = "Nature",
+  ["Holy Damage"] = "Holy",
+}
+
+local PROFESSION_KEY_MAP = {
+  ["炼金术"] = "alchemy", alchemy = "alchemy",
+  ["锻造"] = "blacksmithing", blacksmithing = "blacksmithing",
+  ["附魔"] = "enchanting", enchanting = "enchanting",
+  ["工程学"] = "engineering", engineering = "engineering",
+  ["制皮"] = "leatherworking", leatherworking = "leatherworking",
+  ["裁缝"] = "tailoring", tailoring = "tailoring",
+  ["珠宝加工"] = "jewelcrafting", jewelcrafting = "jewelcrafting",
+}
+
+local PROFESSION_ZH_MAP = {
+  alchemy = "炼金术",
+  blacksmithing = "锻造",
+  enchanting = "附魔",
+  engineering = "工程学",
+  leatherworking = "制皮",
+  tailoring = "裁缝",
+  jewelcrafting = "珠宝加工",
+}
+
+local function getById(tbl, id)
+  if type(tbl) ~= "table" or not id then return nil end
+  local v = tbl[id]
+  if v ~= nil then return v end
+  v = tbl[tostring(id)]
+  if v ~= nil then return v end
+  local num = tonumber(id)
+  if num then return tbl[num] end
+  return nil
+end
+
+local function GetBisData()
+  local d = _G.WoWF_Data
+  return d and d.bisGuides or nil
+end
+
+local function GetCharIdentityKey()
+  local name = (_G.UnitName and _G.UnitName("player")) or "player"
+  local realm = (_G.GetRealmName and _G.GetRealmName()) or "Realm"
+  return tostring(name) .. "@" .. tostring(realm)
+end
+
+local function NormalizeFaction(faction)
+  local f = lower(tostring(faction or "alliance"))
+  if f == "horde" then return "horde" end
+  return "alliance"
+end
+
+local function NormalizeProfSet(playerProfs)
+  local set = {}
+  if type(playerProfs) ~= "table" then return set end
+  for _, p in ipairs(playerProfs) do
+    local key = type(p) == "table" and (p.key or p.name) or p
+    if type(key) == "string" and key ~= "" then
+      local mapped = PROFESSION_KEY_MAP[key] or PROFESSION_KEY_MAP[lower(key)] or lower(key)
+      set[mapped] = true
+    end
+  end
+  for k, v in pairs(playerProfs) do
+    if type(k) == "string" and v then
+      local mapped = PROFESSION_KEY_MAP[k] or PROFESSION_KEY_MAP[lower(k)]
+      if mapped then set[mapped] = true end
+    end
+  end
+  return set
+end
+
+---将 WoWF_Data 中的职业+专精对象精确映射到 bisGuides 的 specKey
+function Bis.ResolveSpecKey(classKey, specObj, specIndex)
+  local bisData = GetBisData()
+  local clsData = bisData and bisData.classes and bisData.classes[classKey]
+  if not clsData or type(clsData.specs) ~= "table" then return nil end
+  local specs = clsData.specs
+
+  if type(specObj) == "table" then
+    if specObj.bisKey and specs[specObj.bisKey] then
+      return specObj.bisKey
+    end
+    local rawName = specObj.name or ""
+    local classMap = SPEC_NAME_TO_KEY[classKey]
+    if classMap and classMap[rawName] and specs[classMap[rawName]] then
+      return classMap[rawName]
+    end
+    -- 关键词兜底匹配
+    if classMap then
+      for zh, key in pairs(classMap) do
+        if find(rawName, zh, 1, true) and specs[key] then
+          return key
+        end
+      end
+    end
+    if specObj.id and specs[specObj.id] then return specObj.id end
+    if specObj.slug and specs[specObj.slug] then return specObj.slug end
+  elseif type(specObj) == "string" and specs[specObj] then
+    return specObj
+  elseif type(specObj) == "string" then
+    local classMap = SPEC_NAME_TO_KEY[classKey]
+    if classMap and classMap[specObj] and specs[classMap[specObj]] then
+      return classMap[specObj]
+    end
+  end
+
+  -- 若仅传 specIndex 且 WoWF_Data.classes[classKey].specs 存在，取出对应 spec 再匹配
+  local wowfClasses = _G.WoWF_Data and _G.WoWF_Data.classes
+  local wowfSpecs = wowfClasses and wowfClasses[classKey] and wowfClasses[classKey].specs
+  if type(wowfSpecs) == "table" and tonumber(specIndex) and wowfSpecs[tonumber(specIndex)] then
+    local sObj = wowfSpecs[tonumber(specIndex)]
+    if sObj ~= specObj then
+      local resolved = Bis.ResolveSpecKey(classKey, sObj, nil)
+      if resolved then return resolved end
+    end
+  end
+
+  -- 兜底取第一个可用专精
+  local firstKey
+  for k in pairs(specs) do
+    if not firstKey or k < firstKey then firstKey = k end
+  end
+  return firstKey
+end
+
+---获取专精属性权重文字说明（用于 UI 展示）
+function Bis.FormatStatWeights(classKey, specKey)
+  local bisData = GetBisData()
+  local clsData = bisData and bisData.classes and bisData.classes[classKey]
+  local sp = clsData and clsData.specs and clsData.specs[specKey]
+  if not sp then return "" end
+
+  local labels = bisData.statLabels or {}
+  local entries = {}
+  local hitW = tonumber(sp.hitWeight) or 0
+  local hasHit = false
+  for _, pair in ipairs(sp.weights or {}) do
+    local sk, w = pair[1], tonumber(pair[2]) or 0
+    if sk == "Hit" then hasHit = true end
+    if w > 0 then
+      tinsert(entries, { key = sk, weight = w, label = labels[sk] or sk })
+    end
+  end
+  if not hasHit and hitW > 0 then
+    tinsert(entries, 1, { key = "Hit", weight = hitW, label = (labels["Hit"] or "命中") .. "(未满前)", isHitCap = true })
+  end
+  tsort(entries, function(a, b)
+    if a.isHitCap ~= b.isHitCap then return a.isHitCap end
+    return a.weight > b.weight
+  end)
+
+  local parts = {}
+  for i = 1, min(#entries, 6) do
+    local e = entries[i]
+    tinsert(parts, format("%s(%.2g)", e.label, e.weight))
+  end
+  return tconcat(parts, " > ")
+end
+
+local function GetContainerSlotCount(bag)
+  local c = _G.C_Container
+  if type(c) == "table" and type(c.GetContainerNumSlots) == "function" then
+    local ok, n = pcall(c.GetContainerNumSlots, bag)
+    if ok then return tonumber(n) or 0 end
+  end
+  if type(_G.GetContainerNumSlots) == "function" then
+    local ok, n = pcall(_G.GetContainerNumSlots, bag)
+    if ok then return tonumber(n) or 0 end
+  end
+  return 0
+end
+
+local function GetContainerSlotItemID(bag, slot)
+  local c = _G.C_Container
+  if type(c) == "table" and type(c.GetContainerItemID) == "function" then
+    local ok, id = pcall(c.GetContainerItemID, bag, slot)
+    if ok and tonumber(id) then return tonumber(id) end
+  end
+  if type(_G.GetContainerItemID) == "function" then
+    local ok, id = pcall(_G.GetContainerItemID, bag, slot)
+    if ok and tonumber(id) then return tonumber(id) end
+  end
+  if type(c) == "table" and type(c.GetContainerItemInfo) == "function" then
+    local ok, info = pcall(c.GetContainerItemInfo, bag, slot)
+    if ok and type(info) == "table" and tonumber(info.itemID) then
+      return tonumber(info.itemID)
+    end
+  end
+  if type(_G.GetContainerItemInfo) == "function" then
+    local ok, _, _, _, _, _, _, link, _, _, itemID = pcall(_G.GetContainerItemInfo, bag, slot)
+    if ok then
+      if tonumber(itemID) then return tonumber(itemID) end
+      if type(link) == "string" then
+        local parsed = tonumber(match(link, "item:(%d+)"))
+        if parsed then return parsed end
+      end
+    end
+  end
+  return nil
+end
+
+---在打开银行窗口时轻量缓存银行中的装备 ID
+function Bis.HarvestBank()
+  local bankMap = {}
+  local found = 0
+  local bankBags = { -1, 5, 6, 7, 8, 9, 10, 11 }
+  for _, bag in ipairs(bankBags) do
+    local n = GetContainerSlotCount(bag)
+    for slot = 1, n do
+      local id = GetContainerSlotItemID(bag, slot)
+      if id and id > 0 then
+        bankMap[tostring(id)] = true
+        found = found + 1
+      end
+    end
+  end
+  WoWFDB.bisBankCache = WoWFDB.bisBankCache or {}
+  WoWFDB.bisBankCache[GetCharIdentityKey()] = bankMap
+  return found
+end
+
+---扫描当前角色身上装备、背包物品与银行缓存
+function Bis.ScanPlayerGear()
+  local equipped = {}
+  local equippedLinks = {}
+  local equippedCount = 0
+  local hasInvApi = (type(_G.GetInventoryItemID) == "function") or (type(_G.GetInventoryItemLink) == "function")
+
+  if hasInvApi then
+    for _, def in ipairs(SLOT_DEFS) do
+      local itemID, link
+      if type(_G.GetInventoryItemLink) == "function" then
+        local okL, l = pcall(_G.GetInventoryItemLink, "player", def.inv)
+        if okL and type(l) == "string" and l ~= "" then
+          link = l
+          itemID = tonumber(match(l, "item:(%d+)"))
+        end
+      end
+      if (not itemID or itemID <= 0) and type(_G.GetInventoryItemID) == "function" then
+        local okI, id = pcall(_G.GetInventoryItemID, "player", def.inv)
+        if okI and tonumber(id) and tonumber(id) > 0 then
+          itemID = tonumber(id)
+        end
+      end
+      if itemID and itemID > 0 then
+        equipped[def.key] = itemID
+        equippedLinks[def.key] = link
+        equippedCount = equippedCount + 1
+      end
+    end
+  end
+
+  local bagItems = {}
+  local bagCount = 0
+  for bag = 0, 4 do
+    local n = GetContainerSlotCount(bag)
+    for slot = 1, n do
+      local id = GetContainerSlotItemID(bag, slot)
+      if id and id > 0 then
+        bagItems[id] = (bagItems[id] or 0) + 1
+        bagCount = bagCount + 1
+      end
+    end
+  end
+
+  local bankItems = {}
+  local bankCount = 0
+  local cached = WoWFDB and WoWFDB.bisBankCache and WoWFDB.bisBankCache[GetCharIdentityKey()]
+  if type(cached) == "table" then
+    for idStr, v in pairs(cached) do
+      local id = tonumber(idStr)
+      if id and v then
+        bankItems[id] = true
+        bankCount = bankCount + 1
+      end
+    end
+  end
+
+  return {
+    equipped = equipped,
+    equippedLinks = equippedLinks,
+    equippedCount = equippedCount,
+    bagItems = bagItems,
+    bagCount = bagCount,
+    bankItems = bankItems,
+    bankCount = bankCount,
+    hasGearData = equippedCount > 0 or bagCount > 0 or bankCount > 0,
+  }
+end
+
+local function GetItemStatsFromClient(linkOrId)
+  local getter = (_G.C_Item and _G.C_Item.GetItemStats) or _G.GetItemStats
+  if type(getter) ~= "function" or not linkOrId then return nil end
+  local target = type(linkOrId) == "number" and ("item:" .. tostring(linkOrId)) or linkOrId
+  local ok, raw = pcall(getter, target)
+  if not ok or type(raw) ~= "table" then return nil end
+  local out = {}
+  for modKey, val in pairs(raw) do
+    local mapped = WOW_STAT_TO_BIS[modKey]
+    local num = tonumber(val) or 0
+    if mapped and num ~= 0 then
+      tinsert(out, { mapped, num })
+    end
+  end
+  if #out == 0 then return nil end
+  return out
+end
+
+local function GetClientItemInfo(itemID, itemLink)
+  local getter = (_G.C_Item and _G.C_Item.GetItemInfo) or _G.GetItemInfo
+  if type(getter) ~= "function" then return nil end
+  local ok, name, link, quality, ilvl, reqLv, _, _, _, equipLoc = pcall(getter, itemLink or itemID)
+  if not ok or not name then return nil end
+  return {
+    name = name,
+    link = link,
+    quality = tonumber(quality) or 1,
+    ilvl = tonumber(ilvl) or 0,
+    reqLv = tonumber(reqLv) or 0,
+    equipLoc = equipLoc,
+  }
+end
+
+local function BuildWeightLookup(specData)
+  local w = {}
+  for _, pair in ipairs(specData.weights or {}) do
+    w[pair[1]] = tonumber(pair[2]) or 0
+  end
+  if not w["Hit"] and (tonumber(specData.hitWeight) or 0) > 0 then
+    w["Hit"] = tonumber(specData.hitWeight)
+  end
+  if not w["Armor"] and (tonumber(specData.armorWorth) or 0) > 0 then
+    w["Armor"] = tonumber(specData.armorWorth)
+  end
+  return w
+end
+
+---按当前专精属性权重计算装备得分；不在库且客户端无属性时返回 estimated=true
+function Bis.ScoreItem(itemID, itemLink, specData)
+  local bisData = GetBisData()
+  local item = bisData and itemID and getById(bisData.items, itemID) or nil
+  local stats = item and item.stats or nil
+  local estimated = false
+
+  if (not stats or #stats == 0) and (itemLink or itemID) then
+    stats = GetItemStatsFromClient(itemLink or itemID)
+  end
+
+  local wMap = BuildWeightLookup(specData)
+  local spWeight = wMap["Spell Power"] or 0
+  local schools = specData.schools or {}
+
+  if type(stats) == "table" and #stats > 0 then
+    local score = 0
+    for _, st in ipairs(stats) do
+      local sk = st[1]
+      local sv = tonumber(st[2]) or 0
+      if sv ~= 0 then
+        local weight = wMap[sk]
+        if not weight and SCHOOL_STAT_TO_NAME[sk] then
+          local schoolName = SCHOOL_STAT_TO_NAME[sk]
+          local factor = tonumber(schools[schoolName]) or 0
+          weight = spWeight * factor
+        end
+        if weight and weight > 0 then
+          score = score + sv * weight
+        end
+      end
+    end
+    return score, false, item and item.ilvl or 0, item and item.q or 1
+  end
+
+  estimated = true
+  local cInfo = GetClientItemInfo(itemID, itemLink)
+  local ilvl = (item and item.ilvl) or (cInfo and cInfo.ilvl) or 0
+  local quality = (item and item.q) or (cInfo and cInfo.quality) or 1
+  local qBonus = (quality >= 4 and 1.18) or (quality == 3 and 1.05) or (quality == 2 and 0.92) or 0.78
+  return ilvl * qBonus, estimated, ilvl, quality
+end
+
+local function GetItemSourceForFaction(item, faction)
+  if type(item) ~= "table" or type(item.src) ~= "table" then return nil end
+  return item.src[faction] or item.src.both or item.src.alliance or item.src.horde
+end
+
+local function ClassifySourceType(src, bandKey)
+  if bandKey == "60-pvp" then return "pvp" end
+  local t = src and src.t or ""
+  local g = src and src.g or ""
+  if find(t, "PvP", 1, true) or find(t, "荣誉", 1, true) or find(t, "战场", 1, true) then
+    return "pvp"
+  end
+  if find(t, "任务", 1, true) or find(g, "t05:", 1, true) or g == "class-quest" then
+    return "quest"
+  end
+  if t == "制作" or g == "crafted" then
+    return "craft"
+  end
+  if t == "商人" or find(g, "rep:", 1, true) or find(g, "vendor", 1, true) then
+    return "vendor"
+  end
+  if find(g, "dungeon:", 1, true) or t == "掉落" then
+    return "dungeon"
+  end
+  return "other"
+end
+
+local function ReconstructTimelineAtLevel(timelineTbl, level)
+  local out = {}
+  if type(timelineTbl) ~= "table" then return out end
+  local lvKeys = {}
+  for k in pairs(timelineTbl) do
+    local n = tonumber(k)
+    if n and n <= level then tinsert(lvKeys, n) end
+  end
+  tsort(lvKeys)
+  for _, lv in ipairs(lvKeys) do
+    local delta = getById(timelineTbl, lv)
+    if type(delta) == "table" then
+      for slot, id in pairs(delta) do
+        out[slot] = tonumber(id) or 0
+      end
+    end
+  end
+  return out
+end
+
+local function PickVariant(tbl, faction, profMode)
+  if type(tbl) ~= "table" then return nil end
+  local wantNone = (profMode == "none")
+  if wantNone then
+    return tbl[faction .. "|none"] or tbl[faction .. "|all"]
+  end
+  return tbl[faction .. "|all"] or tbl[faction .. "|none"]
+end
+
+---解析指定角色/专精/档位下的目标 BiS 与备选列表
+function Bis.ResolveTargetBuild(opts)
+  local bisData = GetBisData()
+  if not bisData then return nil, "未加载 BiS 数据快照" end
+
+  local classKey = opts.classKey or "MAGE"
+  local cls = bisData.classes and bisData.classes[classKey]
+  if not cls or type(cls.specs) ~= "table" then
+    return nil, "暂未收录该职业的 BiS 数据"
+  end
+
+  local specKey = Bis.ResolveSpecKey(classKey, opts.specObj, opts.specIndex)
+  local sp = specKey and cls.specs[specKey]
+  if not sp then
+    return nil, "暂未收录该专精的 BiS 数据"
+  end
+
+  local faction = NormalizeFaction(opts.faction)
+  local level = max(1, min(60, tonumber(opts.level) or 60))
+  local bandMode = opts.band or "auto"
+  local profMode = opts.profMode or "auto"
+  local profSet = NormalizeProfSet(opts.playerProfs)
+
+  local resolvedBand = bandMode
+  local bandLabel
+  if bandMode == "auto" then
+    if level >= 60 then
+      resolvedBand = "60"
+      bandLabel = "60 级团本前 PvE"
+    else
+      resolvedBand = "level:" .. tostring(level)
+      bandLabel = format("Lv.%d 练级推荐", level)
+    end
+  elseif bandMode == "60" then
+    bandLabel = "60 级团本前 PvE"
+  elseif bandMode == "60-pvp" then
+    bandLabel = "60 级 PvP"
+  else
+    bandLabel = format("%s 级练级档", tostring(bandMode))
+  end
+
+  local bisSlots = {}
+  local altsBySlot = {}
+  local anchorBandKey = bandMode
+  if bandMode == "auto" then
+    if level >= 60 then
+      anchorBandKey = "60"
+    elseif level <= 24 then
+      anchorBandKey = "20"
+    elseif level <= 34 then
+      anchorBandKey = "30"
+    elseif level <= 44 then
+      anchorBandKey = "40"
+    elseif level <= 54 then
+      anchorBandKey = "50"
+    else
+      anchorBandKey = "60"
+    end
+  end
+
+  local bandGroup = sp.bands and sp.bands[anchorBandKey]
+  local bandVariantAll = bandGroup and PickVariant(bandGroup, faction, "all")
+  local bandVariantNone = bandGroup and PickVariant(bandGroup, faction, "none")
+
+  if bandMode == "auto" and level < 60 then
+    local tlAll = PickVariant(sp.timeline, faction, "all")
+    local tlNone = PickVariant(sp.timeline, faction, "none")
+    local effLv = max(10, level)
+    local chosenAll = ReconstructTimelineAtLevel(tlAll, effLv)
+    local chosenNone = (tlNone and tlNone ~= tlAll) and ReconstructTimelineAtLevel(tlNone, effLv) or chosenAll
+    if profMode == "none" then
+      bisSlots = chosenNone
+    elseif profMode == "all" then
+      bisSlots = chosenAll
+    else
+      -- auto：逐槽判断，只有玩家学会该专业才采用仅限制作者的专业装备
+      for _, def in ipairs(SLOT_DEFS) do
+        local idAll = chosenAll[def.key] or 0
+        local idNone = chosenNone[def.key] or 0
+        if idAll ~= idNone and idAll > 0 then
+          local it = getById(bisData.items, idAll)
+          local src = GetItemSourceForFaction(it, faction)
+          if src and src.p and not profSet[src.p] then
+            bisSlots[def.key] = idNone
+          else
+            bisSlots[def.key] = idAll
+          end
+        else
+          bisSlots[def.key] = idAll
+        end
+      end
+    end
+    -- 如果 10 级前或时间轴缺槽，从 20 级档补足可见目标预览
+    if next(bisSlots) == nil and bandVariantAll and bandVariantAll.bis then
+      for k, v in pairs(bandVariantAll.bis) do bisSlots[k] = v end
+    end
+  else
+    local baseVariant = (profMode == "none") and (bandVariantNone or bandVariantAll) or (bandVariantAll or bandVariantNone)
+    if baseVariant and baseVariant.bis then
+      for k, v in pairs(baseVariant.bis) do bisSlots[k] = v end
+    end
+    if profMode == "auto" and bandVariantAll and bandVariantNone and bandVariantAll ~= bandVariantNone then
+      for _, def in ipairs(SLOT_DEFS) do
+        local idAll = bandVariantAll.bis and bandVariantAll.bis[def.key] or 0
+        local idNone = bandVariantNone.bis and bandVariantNone.bis[def.key] or 0
+        if idAll ~= idNone and idAll > 0 then
+          local it = getById(bisData.items, idAll)
+          local src = GetItemSourceForFaction(it, faction)
+          if src and src.p and not profSet[src.p] then
+            bisSlots[def.key] = idNone
+          end
+        end
+      end
+    end
+  end
+
+  -- 收集备选列表（alts）
+  local altSource = (profMode == "none" and bandVariantNone or bandVariantAll) or bandVariantNone
+  if altSource and type(altSource.alts) == "table" then
+    for k, list in pairs(altSource.alts) do
+      local copy = {}
+      for _, id in ipairs(list) do
+        local nid = tonumber(id)
+        if nid and nid > 0 then
+          -- 自动练级档过滤明显超出现阶段太多的备选
+          local it = getById(bisData.items, nid)
+          local reqLv = it and tonumber(it.reqLv) or 0
+          if bandMode ~= "auto" or level >= 60 or reqLv == 0 or reqLv <= level + 6 then
+            tinsert(copy, nid)
+          end
+        end
+      end
+      altsBySlot[k] = copy
+    end
+  end
+
+  local profLabel
+  if profMode == "all" then
+    profLabel = "含全部专业制造"
+  elseif profMode == "none" then
+    profLabel = "不含专有制造"
+  else
+    local activeProfs = {}
+    for pk in pairs(profSet) do
+      if PROFESSION_ZH_MAP[pk] then tinsert(activeProfs, PROFESSION_ZH_MAP[pk]) end
+    end
+    tsort(activeProfs)
+    profLabel = (#activeProfs > 0) and ("自动(" .. tconcat(activeProfs, "/") .. ")") or "自动(无制作专业)"
+  end
+
+  return {
+    classKey = classKey,
+    specKey = specKey,
+    specName = sp.name or specKey,
+    specData = sp,
+    faction = faction,
+    level = level,
+    bandMode = bandMode,
+    resolvedBand = resolvedBand,
+    anchorBandKey = anchorBandKey,
+    bandLabel = bandLabel,
+    profMode = profMode,
+    profLabel = profLabel,
+    profSet = profSet,
+    bisSlots = bisSlots,
+    altsBySlot = altsBySlot,
+  }
+end
+
+local function MatchQuery(text, qLower)
+  if not qLower or qLower == "" then return true end
+  return find(lower(tostring(text or "")), qLower, 1, true) ~= nil
+end
+
+local function CheckQuestCompleted(qid)
+  local id = tonumber(qid)
+  if not id or id <= 0 then return false end
+  if _G.C_QuestLog and _G.C_QuestLog.IsQuestFlaggedCompleted then
+    local ok, done = pcall(_G.C_QuestLog.IsQuestFlaggedCompleted, id)
+    if ok and done then return true end
+  end
+  if _G.IsQuestFlaggedCompleted then
+    local ok, done = pcall(_G.IsQuestFlaggedCompleted, id)
+    if ok and done then return true end
+  end
+  return false
+end
+
+local function ResolveChain(bisData, itemID, faction)
+  if not bisData or type(bisData.chains) ~= "table" or not itemID then return nil end
+  local ch = getById(bisData.chains, faction .. ":" .. tostring(itemID))
+    or getById(bisData.chains, tostring(itemID))
+  return ch
+end
+
+---双槽（戒指/饰品）最优匹配，避免把已在另一槽的物品重复推荐
+local function PairDualSlots(slotA, slotB, targetA, targetB, equipped, bagItems, bankItems)
+  local eqA = equipped[slotA] or 0
+  local eqB = equipped[slotB] or 0
+  if targetA <= 0 and targetB <= 0 then return targetA, targetB end
+  if targetA == targetB then return targetA, targetB end
+
+  local function slotScore(eq, tgt)
+    if tgt <= 0 then return 0 end
+    if eq == tgt then return 100 end
+    if bagItems[tgt] then return 40 end
+    if bankItems[tgt] then return 30 end
+    return 0
+  end
+
+  local keepScore = slotScore(eqA, targetA) + slotScore(eqB, targetB)
+  local swapScore = slotScore(eqA, targetB) + slotScore(eqB, targetA)
+  if swapScore > keepScore then
+    return targetB, targetA
+  end
+  return targetA, targetB
+end
+
+---分析当前角色装备与目标 BiS 差距，产出推荐列表、全槽位清单、副本收益排行与即将解锁预告
+function Bis.Analyse(opts)
+  opts = opts or {}
+  local bisData = GetBisData()
+  local build, err = Bis.ResolveTargetBuild(opts)
+  if not build then
+    return nil, err
+  end
+
+  local gear = opts.gearOverride or Bis.ScanPlayerGear()
+  local equipped = gear.equipped or {}
+  local equippedLinks = gear.equippedLinks or {}
+  local bagItems = gear.bagItems or {}
+  local bankItems = gear.bankItems or {}
+  local hasGearData = gear.hasGearData == true
+
+  -- 1. 双戒指 / 双饰品配对
+  local bisSlots = {}
+  for k, v in pairs(build.bisSlots) do bisSlots[k] = v end
+  bisSlots.Finger1, bisSlots.Finger2 = PairDualSlots(
+    "Finger1", "Finger2",
+    bisSlots.Finger1 or 0, bisSlots.Finger2 or 0,
+    equipped, bagItems, bankItems
+  )
+  bisSlots.Trinket1, bisSlots.Trinket2 = PairDualSlots(
+    "Trinket1", "Trinket2",
+    bisSlots.Trinket1 or 0, bisSlots.Trinket2 or 0,
+    equipped, bagItems, bankItems
+  )
+
+  -- 判断目标武器与当前已穿戴武器是否为双手武器
+  local targetWeaponId = bisSlots.Weapon or 0
+  local targetWeaponItem = targetWeaponId > 0 and getById(bisData.items, targetWeaponId) or nil
+  local targetIs2H = (targetWeaponItem and targetWeaponItem.is2H == 1) or false
+
+  local equippedWeaponId = equipped.Weapon or 0
+  local equippedWeaponItem = equippedWeaponId > 0 and getById(bisData.items, equippedWeaponId) or nil
+  local equippedIs2H = false
+  if equippedWeaponItem and equippedWeaponItem.is2H == 1 then
+    equippedIs2H = true
+  elseif equippedWeaponId > 0 then
+    local wInfo = GetClientItemInfo(equippedWeaponId, equippedLinks.Weapon)
+    if wInfo and wInfo.equipLoc == "INVTYPE_2HWEAPON" then
+      equippedIs2H = true
+    end
+  end
+
+  -- 2. 统计各套装当前进度（含已装备 + 目标）
+  local setProgress = {}
+  for setId, setDef in pairs(bisData.sets or {}) do
+    local eqCount, ownCount, tgtCount = 0, 0, 0
+    local itemMember = {}
+    for _, mid in ipairs(setDef.items or {}) do
+      itemMember[tonumber(mid)] = true
+    end
+    for _, def in ipairs(SLOT_DEFS) do
+      local eqId = equipped[def.key] or 0
+      if eqId > 0 and itemMember[eqId] then eqCount = eqCount + 1 end
+      local tId = bisSlots[def.key] or 0
+      if tId > 0 and itemMember[tId] then tgtCount = tgtCount + 1 end
+    end
+    for mid in pairs(itemMember) do
+      if bagItems[mid] or bankItems[mid] then
+        ownCount = ownCount + 1
+      end
+    end
+    if tgtCount > 0 or eqCount > 0 then
+      local nextBonusNeed, nextBonusDesc
+      for _, b in ipairs(setDef.bonuses or {}) do
+        local need = tonumber(b[1]) or 0
+        if need > eqCount then
+          nextBonusNeed = need
+          nextBonusDesc = b[2]
+          break
+        end
+      end
+      setProgress[tostring(setId)] = {
+        id = tostring(setId),
+        name = setDef.n,
+        total = setDef.total or #(setDef.items or {}),
+        equipped = eqCount,
+        owned = ownCount,
+        target = tgtCount,
+        nextNeed = nextBonusNeed,
+        nextDesc = nextBonusDesc,
+        bonuses = setDef.bonuses or {},
+      }
+    end
+  end
+
+  -- 3. 逐槽评估差距与推荐原因
+  local bySlot = {}
+  local recommendations = {}
+  local completedSlots = {}
+  local dungeonBuckets = {}
+
+  local bisCount, ownedBagCount, upgradeCount, emptyCount = 0, 0, 0, 0
+  local sourceFilter = opts.sourceFilter or "all"
+  local qLower = (opts.query and opts.query ~= "") and lower(opts.query) or nil
+
+  for _, def in ipairs(SLOT_DEFS) do
+    local targetId = bisSlots[def.key] or 0
+    local skipTwoHandOffhand = (def.key == "OffHand" and targetIs2H and targetId == 0)
+
+    if targetId > 0 and not skipTwoHandOffhand then
+      local targetItem = getById(bisData.items, targetId)
+      local src = GetItemSourceForFaction(targetItem, build.faction)
+      local groupKey = src and src.g or nil
+      local groupObj = groupKey and bisData.groups and bisData.groups[groupKey] or nil
+      local groupName = (groupObj and groupObj.n) or ""
+      local srcType = ClassifySourceType(src, build.anchorBandKey)
+      local chain = ResolveChain(bisData, targetId, build.faction)
+      local questId = src and src.q or (chain and chain.steps and chain.steps[#chain.steps] and chain.steps[#chain.steps].id)
+      local questCompleted = questId and CheckQuestCompleted(questId) or false
+
+      local slotZh = (targetItem and targetItem.slot == "Relic") and "圣物" or def.zh
+      local currentId = equipped[def.key] or 0
+      local currentLink = equippedLinks[def.key]
+      local currentItem = currentId > 0 and getById(bisData.items, currentId) or nil
+      local currentName = (currentItem and currentItem.n) or (currentLink and match(currentLink, "%[(.-)%]")) or nil
+      if not currentName and currentId > 0 then
+        local ci = GetClientItemInfo(currentId, currentLink)
+        currentName = (ci and ci.name) or ("物品 #" .. tostring(currentId))
+      end
+
+      local targetScore, _, targetIlvl, targetQuality = Bis.ScoreItem(targetId, nil, build.specData)
+      local currentScore, currentEstimated, currentIlvl, currentQuality = 0, false, 0, 0
+      if currentId > 0 then
+        currentScore, currentEstimated, currentIlvl, currentQuality = Bis.ScoreItem(currentId, currentLink, build.specData)
+      elseif def.key == "Weapon" and targetIs2H and (equipped.OffHand or 0) > 0 then
+        -- 穿了副手没穿主手的罕见情况，合并副手分数
+        currentScore = 0
+      end
+      if def.key == "Weapon" and targetIs2H and (equipped.OffHand or 0) > 0 and currentId > 0 then
+        local ohScore, ohEst = Bis.ScoreItem(equipped.OffHand, equippedLinks.OffHand, build.specData)
+        currentScore = currentScore + ohScore
+        currentEstimated = currentEstimated or ohEst
+      end
+
+      local altList = build.altsBySlot[def.altKey or def.key] or {}
+      local altEntries = {}
+      local equippedAltRank = nil
+      for idx, aid in ipairs(altList) do
+        local ait = getById(bisData.items, aid)
+        if ait then
+          local ascore = Bis.ScoreItem(aid, nil, build.specData)
+          local asrc = GetItemSourceForFaction(ait, build.faction)
+          tinsert(altEntries, {
+            id = aid,
+            rank = idx,
+            item = ait,
+            score = ascore,
+            deltaFromTarget = targetScore - ascore,
+            src = asrc,
+            srcType = ClassifySourceType(asrc, build.anchorBandKey),
+            inBag = (bagItems[aid] or 0) > 0,
+            inBank = bankItems[aid] == true,
+          })
+          if currentId == aid and aid ~= targetId then
+            equippedAltRank = idx
+          end
+        end
+      end
+
+      local status
+      local reqLv = (targetItem and tonumber(targetItem.reqLv)) or (src and tonumber(src.lv)) or 0
+      local canEquipNow = (reqLv == 0) or (build.level >= reqLv)
+
+      if currentId == targetId then
+        status = "equipped_bis"
+        bisCount = bisCount + 1
+      elseif (bagItems[targetId] or 0) > 0 then
+        status = "in_bag"
+        ownedBagCount = ownedBagCount + 1
+      elseif bankItems[targetId] then
+        status = "in_bank"
+        ownedBagCount = ownedBagCount + 1
+      elseif currentId == 0 and hasGearData and not (def.key == "OffHand" and equippedIs2H) then
+        status = "empty_slot"
+        emptyCount = emptyCount + 1
+        upgradeCount = upgradeCount + 1
+      elseif equippedAltRank then
+        status = "equipped_alt"
+        upgradeCount = upgradeCount + 1
+      else
+        status = "upgrade"
+        upgradeCount = upgradeCount + 1
+      end
+
+      local deltaScore = 0
+      local higherIlvlCurrent = false
+      if currentId == 0 then
+        deltaScore = max(1, targetScore)
+      elseif not currentEstimated then
+        deltaScore = targetScore - currentScore
+      else
+        -- 无法精确读出当前装备属性时，按装等/品质做稳健估算，避免把低装等目标误算成超高提升
+        local ilvlDiff = (targetIlvl or 0) - (currentIlvl or 0)
+        if ilvlDiff < -4 and (currentQuality or 1) >= (targetQuality or 1) then
+          higherIlvlCurrent = true
+          deltaScore = 0
+        else
+          deltaScore = max(2, ilvlDiff * 2.5 + ((targetQuality or 1) - (currentQuality or 1)) * 6)
+        end
+      end
+
+      -- 计算套装阈值加权与推荐理由
+      local reasons = {}
+      local priorityScore = max(0, deltaScore)
+      if status == "empty_slot" then
+        priorityScore = priorityScore + 500
+        tinsert(reasons, "空槽位急需补齐")
+      elseif status == "in_bag" and canEquipNow then
+        priorityScore = priorityScore + 800
+        tinsert(reasons, "背包已有，可直接穿戴")
+      elseif status == "in_bag" then
+        priorityScore = priorityScore + 120
+        tinsert(reasons, format("背包已有（Lv.%d 可穿）", reqLv))
+      elseif status == "in_bank" and canEquipNow then
+        priorityScore = priorityScore + 650
+        tinsert(reasons, "银行已有，取出即可穿戴")
+      elseif status == "in_bank" then
+        priorityScore = priorityScore + 100
+        tinsert(reasons, format("银行已有（Lv.%d 可穿）", reqLv))
+      elseif status == "equipped_alt" then
+        tinsert(reasons, format("当前为第 %d 名备选", equippedAltRank))
+      elseif higherIlvlCurrent then
+        tinsert(reasons, format("当前装等 %d 高于此阶段推荐 (%d)", currentIlvl, targetIlvl))
+      end
+
+      local setId = targetItem and targetItem.setId and tostring(targetItem.setId) or nil
+      local spProg = setId and setProgress[setId] or nil
+      local setBonusNext = nil
+      if spProg and status ~= "equipped_bis" and spProg.nextNeed and (spProg.equipped + 1) >= spProg.nextNeed then
+        setBonusNext = format("再拿即激活【%s】%d件套", spProg.name, spProg.nextNeed)
+        priorityScore = priorityScore + 45
+        tinsert(reasons, setBonusNext)
+      end
+
+      if srcType == "quest" and status ~= "equipped_bis" and status ~= "in_bag" and status ~= "in_bank" then
+        priorityScore = priorityScore + 15
+        if questCompleted then
+          tinsert(reasons, "关联任务已做过（需确认是否已售/分解）")
+        else
+          tinsert(reasons, "稳定任务奖励，无需看脸掉落")
+        end
+      end
+
+      if targetIs2H and def.key == "Weapon" then
+        tinsert(reasons, "双手武器（占副手槽）")
+      elseif def.key == "OffHand" and currentId == 0 and equippedIs2H then
+        tinsert(reasons, "当前持双手武器，需配合单手武器切换")
+      end
+
+      local entry = {
+        slotKey = def.key,
+        slotZh = slotZh,
+        invSlot = def.inv,
+        status = status,
+        currentId = currentId,
+        currentLink = currentLink,
+        currentName = currentName,
+        currentIlvl = currentIlvl,
+        currentEstimated = currentEstimated,
+        higherIlvlCurrent = higherIlvlCurrent,
+        targetId = targetId,
+        targetItem = targetItem,
+        targetScore = targetScore,
+        deltaScore = deltaScore,
+        priorityScore = priorityScore,
+        alts = altEntries,
+        src = src,
+        srcType = srcType,
+        groupKey = groupKey,
+        groupName = groupName,
+        chain = chain,
+        questId = questId,
+        questCompleted = questCompleted,
+        reqLv = reqLv,
+        canEquipNow = canEquipNow,
+        setBonusNext = setBonusNext,
+        reasons = reasons,
+      }
+
+      -- 过滤：来源分类 & 关键词搜索
+      local filterOk = (sourceFilter == "all" or srcType == sourceFilter)
+      if filterOk and qLower then
+        local hay = tconcat({
+          slotZh,
+          targetItem and targetItem.n or "",
+          targetItem and targetItem.statStr or "",
+          currentName or "",
+          src and src.t or "",
+          src and src.s or "",
+          groupName,
+          chain and chain.qn or "",
+        }, " ")
+        filterOk = MatchQuery(hay, qLower)
+      end
+
+      if filterOk then
+        tinsert(bySlot, entry)
+        if status == "equipped_bis" then
+          tinsert(completedSlots, entry)
+        else
+          tinsert(recommendations, entry)
+          if groupKey and find(groupKey, "^dungeon:") and status ~= "in_bag" and status ~= "in_bank" then
+            local bucket = dungeonBuckets[groupKey]
+            if not bucket then
+              local gMeta = bisData.groups and bisData.groups[groupKey]
+              bucket = {
+                groupKey = groupKey,
+                name = (gMeta and gMeta.n) or groupKey,
+                levelRange = (gMeta and gMeta.lv) or "",
+                items = {},
+                maxPriority = 0,
+              }
+              dungeonBuckets[groupKey] = bucket
+            end
+            tinsert(bucket.items, entry)
+            if priorityScore > bucket.maxPriority then
+              bucket.maxPriority = priorityScore
+            end
+          end
+        end
+      end
+    end
+  end
+
+  -- 4. 同副本聚集加权 & 排序推荐列表
+  for _, rec in ipairs(recommendations) do
+    local bucket = rec.groupKey and dungeonBuckets[rec.groupKey]
+    if bucket and #bucket.items >= 2 then
+      rec.priorityScore = rec.priorityScore + (#bucket.items - 1) * 18
+      tinsert(rec.reasons, format("同副本【%s】共缺 %d 件", bucket.name, #bucket.items))
+    end
+  end
+
+  tsort(recommendations, function(a, b)
+    if a.priorityScore ~= b.priorityScore then
+      return a.priorityScore > b.priorityScore
+    end
+    return a.slotKey < b.slotKey
+  end)
+
+  local dungeonRanks = {}
+  for _, b in pairs(dungeonBuckets) do
+    tinsert(dungeonRanks, b)
+  end
+  tsort(dungeonRanks, function(a, b)
+    if #a.items ~= #b.items then return #a.items > #b.items end
+    return a.maxPriority > b.maxPriority
+  end)
+
+  -- 5. 练级期未来 1-3 级即将解锁的装备预告
+  local upcoming = {}
+  if build.level < 60 then
+    local tlAll = PickVariant(build.specData.timeline, build.faction, build.profMode == "none" and "none" or "all")
+    local tlNone = (build.profMode == "auto") and PickVariant(build.specData.timeline, build.faction, "none") or nil
+    if type(tlAll) == "table" then
+      local seenId = {}
+      local profSet = build.profSet or {}
+      for nextLv = build.level + 1, min(60, build.level + 3) do
+        local delta = getById(tlAll, nextLv)
+        local deltaNone = (tlNone and tlNone ~= tlAll) and getById(tlNone, nextLv) or nil
+        if type(delta) == "table" then
+          for slotKey, id in pairs(delta) do
+            local nid = tonumber(id) or 0
+            if nid > 0 then
+              local it = getById(bisData.items, nid)
+              local src = it and GetItemSourceForFaction(it, build.faction) or nil
+              if build.profMode == "auto" and src and src.p and not profSet[src.p] then
+                local fbId = deltaNone and tonumber(deltaNone[slotKey]) or 0
+                if fbId > 0 then
+                  nid = fbId
+                  it = getById(bisData.items, nid)
+                  src = it and GetItemSourceForFaction(it, build.faction) or nil
+                else
+                  nid = 0
+                end
+              end
+              if nid > 0 and it and not seenId[nid] then
+                seenId[nid] = true
+                local sDef = SLOT_BY_KEY[slotKey]
+                local slotZh = (it.slot == "Relic" and "圣物") or (sDef and sDef.zh) or slotKey
+                tinsert(upcoming, {
+                  level = nextLv,
+                  slotKey = slotKey,
+                  slotZh = slotZh,
+                  itemId = nid,
+                  item = it,
+                  src = src,
+                  chain = ResolveChain(bisData, nid, build.faction),
+                })
+              end
+            end
+          end
+        end
+      end
+      tsort(upcoming, function(a, b)
+        if a.level ~= b.level then return a.level < b.level end
+        return a.slotKey < b.slotKey
+      end)
+    end
+  end
+
+  -- 整理活跃套装进度数组
+  local activeSets = {}
+  for _, spProg in pairs(setProgress) do
+    if spProg.target >= 2 or spProg.equipped >= 1 then
+      tinsert(activeSets, spProg)
+    end
+  end
+  tsort(activeSets, function(a, b)
+    if a.equipped ~= b.equipped then return a.equipped > b.equipped end
+    return a.target > b.target
+  end)
+
+  local totalTargetSlots = #bySlot
+  if qLower or sourceFilter ~= "all" then
+    -- 仅用于摘要展示真实总槽位时不受筛选影响
+    totalTargetSlots = 0
+    for _, def in ipairs(SLOT_DEFS) do
+      local tid = bisSlots[def.key] or 0
+      if tid > 0 and not (def.key == "OffHand" and targetIs2H and tid == 0) then
+        totalTargetSlots = totalTargetSlots + 1
+      end
+    end
+  end
+
+  return {
+    build = build,
+    hasGearData = hasGearData,
+    summary = {
+      totalSlots = totalTargetSlots,
+      bisCount = bisCount,
+      ownedBagCount = ownedBagCount,
+      upgradeCount = upgradeCount,
+      emptyCount = emptyCount,
+      weightsText = Bis.FormatStatWeights(build.classKey, build.specKey),
+      activeSets = activeSets,
+    },
+    recommendations = recommendations,
+    completedSlots = completedSlots,
+    bySlot = bySlot,
+    dungeonRanks = dungeonRanks,
+    upcoming = upcoming,
+  }
+end

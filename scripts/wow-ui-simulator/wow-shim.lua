@@ -635,6 +635,31 @@ function GetItemInfo(item)
   return "物品 #" .. id, string.format("|cff1eff00|Hitem:%d:0:0:0:0:0:0:0|h[物品 #%d]|h|r", id, id), 2, 20, 1, "消耗品", "其他", 20, "", 134400, 100
 end
 function GetItemIcon() return 134400 end
+function GetInventoryItemID(unit, slot)
+  if unit and unit ~= "player" then return nil end
+  return __WOW_BRIDGE__:getEquippedItemId(tonumber(slot) or 0)
+end
+function GetInventoryItemLink(unit, slot)
+  if unit and unit ~= "player" then return nil end
+  return __WOW_BRIDGE__:getEquippedItemLink(tonumber(slot) or 0)
+end
+function GetItemStats(item)
+  local raw = __WOW_BRIDGE__:getItemStats(tostring(item or ""))
+  if type(raw) == "userdata" or type(raw) == "table" then
+    local out = {}
+    local ok = pcall(function()
+      for k, v in pairs(raw) do out[k] = v end
+    end)
+    if ok and next(out) ~= nil then return out end
+  end
+  return nil
+end
+function GetContainerNumSlots(bag)
+  return __WOW_BRIDGE__:getBagNumSlots(tonumber(bag) or 0)
+end
+function GetContainerItemID(bag, slot)
+  return __WOW_BRIDGE__:getBagItemId(tonumber(bag) or 0, tonumber(slot) or 0)
+end
 function GetSpellInfo(spell) return "技能 #" .. tostring(spell or ""), "", 134400 end
 function IsPlayerSpell(spellID) return __WOW_BRIDGE__:isPlayerSpell(tonumber(spellID) or 0) end
 function IsSpellKnown(spellID) return IsPlayerSpell(spellID) end

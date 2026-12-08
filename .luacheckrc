@@ -5,6 +5,7 @@ globals = {
   "WoWF_Data",
   "WoWFDB",
   "WoWF_CraftArb",
+  "WoWF_BisGuide",
   "SLASH_WOWF1",
   "SLASH_WOWF2",
   "SlashCmdList",

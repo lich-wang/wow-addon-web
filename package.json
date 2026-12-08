@@ -23,6 +23,7 @@
     "fetch:client": "node scripts/fetch-client.js",
     "check:hosting": "node scripts/addon-hosting.js",
     "generate:reputation": "node scripts/generate-reputation-data.mjs",
+    "generate:bis": "node scripts/generate-bis-data.mjs",
     "tauri": "tauri",
     "lint": "oxlint",
     "preview": "vite preview",

@@ -4,7 +4,7 @@
  * 「无限百科」页面的 Lua 渲染 Worker。
  *
  * 读取打包时生成的 /wiki/*.lua（与 wowf.zip 同源），在 Worker 内用 fengari 跑真正的插件 Lua
- * （data.lua + craftarb.lua + core.lua），把渲染出的控件树回传给主线程。
+ * （data.lua + craftarb.lua + bisguide.lua + core.lua），把渲染出的控件树回传给主线程。
  * 这样网页与游戏内是同一套数据与同一套渲染逻辑，不存在二次实现导致的偏差。
  * 注意：不直接抓 wowf.zip —— .zip 链接触发下载器扩展（迅雷等）时会拿到空响应。
  */
@@ -96,9 +96,10 @@ async function loadAddon(baseUrl: string): Promise<{ meta: WikiMeta; loadMs: num
     if (!text) throw new Error(`载入 ${name} 失败：内容为空`);
     return text;
   };
-  const [dataLua, craftLua, coreLua] = await Promise.all([
+  const [dataLua, craftLua, bisLua, coreLua] = await Promise.all([
     fetchLua('data.lua'),
     fetchLua('craftarb.lua'),
+    fetchLua('bisguide.lua'),
     fetchLua('core.lua'),
   ]);
 
@@ -111,6 +112,7 @@ async function loadAddon(baseUrl: string): Promise<{ meta: WikiMeta; loadMs: num
   const loaded = candidate.loadAddon('WoWF', [
     { filename: 'Data.lua', content: dataLua },
     { filename: 'CraftArb.lua', content: craftLua },
+    { filename: 'BisGuide.lua', content: bisLua },
     { filename: 'WoWF.lua', content: coreLua },
   ]);
   if (!loaded) {

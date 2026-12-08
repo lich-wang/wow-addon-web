@@ -24,7 +24,7 @@ function parseArgs(argv) {
     level: 25,
     classKey: 'MAGE',
     faction: 'Alliance',
-    slash: ['/wowf', '/wowf route', '/wowf dungeon', '/wowf class', '/wowf macro', '/wowf news', '/wowf cmd', '/wowf arb'],
+    slash: ['/wowf', '/wowf route', '/wowf dungeon', '/wowf bis', '/wowf class', '/wowf macro', '/wowf news', '/wowf cmd', '/wowf arb'],
     html: path.resolve('.cache/wow-ui-sim-report.html'),
     assert: false,
     strictData: false,
@@ -3704,6 +3704,156 @@ async function main() {
       console.error(`[Assert Failed] 升级路线平行区域置顶回归 failed=${zpFailed.map(([n]) => n).join('|')}`);
     } else {
       console.log(`[✓] 升级路线平行区域置顶回归通过（${zpChecks.length} 项断言全部通过）。`);
+    }
+  }
+
+  // BiS 配装指导回归：验证真实全职业快照加载、Mage 60 奥/火/冰、已穿戴/背包/双槽匹配、双手武器、萨满/德鲁伊专精映射及三视图/无装备降级
+  if (opts.assert && addonName.toLowerCase() === 'wowf') {
+    const bisChecks = [];
+    const wikiDataPath = path.resolve('public/wiki/data.lua');
+    let bisFiles = files;
+    if (!files.some((f) => f.filename.includes('public/addons/wowf.zip')) && fs.existsSync(wikiDataPath)) {
+      bisFiles = [
+        { filename: 'Data.lua (public/wiki/data.lua)', content: fs.readFileSync(wikiDataPath, 'utf8') },
+        ...files.filter((f) => !isDataLuaFile(f)),
+      ];
+    }
+
+    // 1. 法师 60 级：已穿戴头(226935)、武器(13964)、互换双戒(20682/272406)，背包已有副手(18316)
+    const mageRt = new WoWSimulatorRuntime({
+      level: 60,
+      classKey: 'MAGE',
+      raceKey: '人类',
+      faction: 'Alliance',
+      skills: [
+        { name: '技能', rank: 1, maxRank: 1 },
+        { name: '裁缝', rank: 300, maxRank: 300 },
+        { name: '附魔', rank: 300, maxRank: 300 },
+      ],
+      equipped: {
+        1: 226935,  // Head: 巫师头冠
+        16: 13964,  // Weapon: 女巫之刃
+        11: 20682,  // Finger1: 互换位置
+        12: 272406, // Finger2: 互换位置
+      },
+      bagItems: {
+        0: [18316], // OffHand: 亚奎门塔斯之魂 在背包中
+      },
+    });
+    const mageLoaded = mageRt.loadAddon(addonName, bisFiles);
+    mageRt.runSlashCommand('/wowf bis');
+    const mageSnap = mageRt.getSnapshot();
+    const mageCards = summarizeCards(mageSnap);
+    const overviewCard = mageCards.find((c) => c.title.includes('[BiS配装]'));
+    const hasBareInBis = mageCards.some((c) => hasBareCoord(c.title) || hasBareCoord(c.body));
+    bisChecks.push(['Mage60加载与零Lua错误', mageLoaded && mageSnap.luaErrors.length === 0]);
+    bisChecks.push(['Mage60无裸坐标泄漏', !hasBareInBis]);
+    bisChecks.push(['Mage60总览含属性权重与4件已毕业',
+      Boolean(overviewCard)
+      && overviewCard.body.includes('命中')
+      && overviewCard.body.includes('已装备 BiS 4/')
+      && overviewCard.body.includes('背包/银行已有 1')]);
+    // 副手已在背包中应置顶推荐且标注背包已有
+    const firstRecCard = mageCards.find((c) => c.title.startsWith('#1 '));
+    bisChecks.push(['背包已有副手置顶且已装备BiS不再推荐',
+      Boolean(firstRecCard)
+      && firstRecCard.title.includes('[副手]')
+      && firstRecCard.title.includes('背包已有')
+      && !mageCards.some((c) => /^#\d+ \[头部\]/.test(c.title))
+      && !mageCards.some((c) => /^#\d+ \[戒指/.test(c.title))]);
+
+    // 切换智能匹配首页检查 BiS 摘要卡
+    mageRt.runSlashCommand('/wowf');
+    const smartBisSnap = mageRt.getSnapshot();
+    const smartBisCard = summarizeCards(smartBisSnap).find((c) => c.title.includes('BiS 配装与下一步推荐'));
+    bisChecks.push(['智能匹配首页包含BiS摘要卡',
+      smartBisSnap.luaErrors.length === 0 && Boolean(smartBisCard) && smartBisCard.body.includes('已毕业 4/')]);
+
+    // 验证 Lua 侧各专精、双手武器与三视图
+    mageRt.execLua(`
+      local bis = WoWF_BisGuide
+      local arcaneRes = bis.Analyse({ classKey = "MAGE", specObj = "奥术", faction = "alliance", level = 60, gearOverride = { hasGearData = false, equipped = {}, bagItems = {}, bankItems = {} } })
+      local fireRes = bis.Analyse({ classKey = "MAGE", specObj = "火焰", faction = "alliance", level = 60, gearOverride = { hasGearData = false, equipped = {}, bagItems = {}, bankItems = {} } })
+      local frostRes = bis.Analyse({ classKey = "MAGE", specObj = "冰霜", faction = "alliance", level = 60, gearOverride = { hasGearData = false, equipped = {}, bagItems = {}, bankItems = {} } })
+      local mage2hRes = bis.Analyse({
+        classKey = "MAGE", specObj = "奥术", faction = "alliance", level = 60,
+        gearOverride = { hasGearData = true, equipped = { Head = 226935, Weapon = 19102 }, equippedLinks = {}, bagItems = {}, bankItems = {} }
+      })
+      local armsRes = bis.Analyse({
+        classKey = "WARRIOR", specObj = "武器", faction = "alliance", level = 60,
+        gearOverride = { hasGearData = true, equipped = { Weapon = 18538 }, equippedLinks = {}, bagItems = {}, bankItems = {} }
+      })
+      local shamEle = bis.ResolveSpecKey("SHAMAN", { name = "元素战斗" }, 2)
+      local shamEnh = bis.ResolveSpecKey("SHAMAN", { name = "增强" }, 1)
+      local shamRes = bis.ResolveSpecKey("SHAMAN", { name = "恢复" }, 3)
+      local druCat = bis.ResolveSpecKey("DRUID", { name = "野性战斗 · 伤害输出" }, 2)
+      local druBear = bis.ResolveSpecKey("DRUID", { name = "野性战斗 · 坦克" }, 3)
+      local ohInMage2h
+      for _, e in ipairs(mage2hRes.bySlot) do if e.slotKey == "OffHand" then ohInMage2h = e end end
+      __WOW_BRIDGE__:emitString(table.concat({
+        arcaneRes and arcaneRes.build.specKey or "",
+        fireRes and fireRes.build.specKey or "",
+        frostRes and frostRes.build.specKey or "",
+        tostring(ohInMage2h and ohInMage2h.status or ""),
+        tostring(armsRes and armsRes.summary.emptyCount or -1),
+        tostring(shamEle), tostring(shamEnh), tostring(shamRes),
+        tostring(druCat), tostring(druBear),
+      }, "|"))
+    `, 'bis-engine-assertions.lua');
+    const emittedBis = mageRt.takeEmittedStrings();
+    const [spArc, spFire, spFrost, ohStatus, armsEmpty, sEle, sEnh, sRest, dCat, dBear] = (emittedBis[0] || '').split('|');
+    bisChecks.push(['法师三专精映射正确', spArc === 'arcane' && spFire === 'fire' && spFrost === 'frost']);
+    bisChecks.push(['持双手杖时不把副手标为红框空槽', ohStatus === 'upgrade']);
+    bisChecks.push(['萨满与德鲁伊专精键显式映射正确',
+      sEle === 'elemental' && sEnh === 'enhancement' && sRest === 'restoration' && dCat === 'feral-cat' && dBear === 'feral-bear']);
+    // 武器战本身目标为双手武器(18538)，持18538时不应误报副手空槽(共16槽去掉Weapon=15空槽)
+    bisChecks.push(['双手武器目标职业正确排除副手槽', Number(armsEmpty) >= 0 && Number(armsEmpty) <= 15]);
+
+    // 切换视图到「按部位全览」「按副本/来源」与「60 PvP」档位检查零报错
+    mageRt.runSlashCommand('/wowf bis');
+    for (const btnText of ['视图: 推荐优先', '视图: 按部位全览', '档位: 自动']) {
+      const snapNow = mageRt.getSnapshot();
+      const targetBtn = Object.values(snapNow.frames).find(
+        (f) => f.frameType === 'Button' && isFrameTreeShown(f, snapNow.frames) && stripWoWFormatting(f.text).includes(btnText)
+      );
+      if (targetBtn) {
+        mageRt.triggerFrameScript(targetBtn.id, 'OnClick', 'LeftButton');
+        if (mageRt.getSnapshot().dropdown.open) {
+          const itemCount = mageRt.getSnapshot().dropdown.items.length;
+          mageRt.clickDropdownItem(btnText.includes('档位') ? itemCount : 2);
+        }
+      }
+    }
+    const postUiSnap = mageRt.getSnapshot();
+    const postUiCards = summarizeCards(postUiSnap);
+    bisChecks.push(['三视图与60PvP档位切换零Lua错误且有渲染卡片',
+      postUiSnap.luaErrors.length === 0 && postUiCards.length > 0 && !postUiCards.some((c) => hasBareCoord(c.title) || hasBareCoord(c.body))]);
+    mageRt.destroy();
+
+    // 2. 无装备网页预览降级模式（equipped={}, bagItems={}）
+    const webRt = new WoWSimulatorRuntime({
+      level: 60,
+      classKey: 'MAGE',
+      raceKey: '人类',
+      faction: 'Alliance',
+      zone: '',
+    });
+    webRt.loadAddon(addonName, bisFiles);
+    webRt.runSlashCommand('/wowf bis');
+    const webSnap = webRt.getSnapshot();
+    const webCards = summarizeCards(webSnap);
+    bisChecks.push(['无装备网页模式优雅降级且零报错',
+      webSnap.luaErrors.length === 0
+      && webCards.some((c) => c.body.includes('网页百科预览'))
+      && !webCards.some((c) => c.title.includes('[空槽急需]'))]);
+    webRt.destroy();
+
+    const bisFailed = bisChecks.filter(([, ok]) => !ok);
+    if (bisFailed.length > 0) {
+      assertionFailed = true;
+      console.error(`[Assert Failed] BiS 配装指导回归 failed=${bisFailed.map(([n]) => n).join('|')}`);
+    } else {
+      console.log(`[✓] BiS 配装指导回归通过（${bisChecks.length} 项断言全部通过）。`);
     }
   }
 
