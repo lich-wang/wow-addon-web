@@ -37,11 +37,6 @@ local SLOT_DEFS = {
   { key = "Ranged",   inv = 18, zh = "远程" },
 }
 
-local SLOT_BY_KEY = {}
-for _, def in ipairs(SLOT_DEFS) do
-  SLOT_BY_KEY[def.key] = def
-end
-
 -- 职业+中文专精名 -> wowhandbook specKey 显式映射（避免数组顺序不一致导致错配）
 local SPEC_NAME_TO_KEY = {
   WARRIOR = {
