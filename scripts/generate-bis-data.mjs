@@ -228,6 +228,7 @@ async function run() {
   const statLabels = {};
   const globalGroups = {};
   const globalSets = {};
+  const globalPageSetMembers = new Map();
   const globalItems = {};
   const globalChains = {};
   const classesOut = {};
@@ -274,6 +275,13 @@ async function run() {
         poolSetByItem.set(Number(itemId), sid);
       }
     }
+    for (const [midStr, sidVal] of Object.entries(pageItemSets.items || {})) {
+      const sid = String(sidVal);
+      const mid = Number(midStr);
+      if (!mid) continue;
+      if (!globalPageSetMembers.has(sid)) globalPageSetMembers.set(sid, new Set());
+      globalPageSetMembers.get(sid).add(mid);
+    }
 
     const specMap = {};
     for (const [specKey, prof] of Object.entries(profiles)) {
@@ -282,6 +290,8 @@ async function run() {
         weights: prof.defaultWeights || [],
         hitWeight: Number(prof.hitWeight) || 0,
         talentHit: Number(prof.talentHit) || 0,
+        spellHit: prof.spellHit ? 1 : 0,
+        offHandHit: Number(prof.offHandHit) || 0,
         armorWorth: Number(prof.armorWorth) || 0,
         schools: prof.schools || {},
         bands: {},
@@ -456,10 +466,11 @@ async function run() {
               bonuses: (ps.bonuses || []).map(b => [b[0], b[1]]),
             };
           } else if (pageSet) {
+            const members = [...(globalPageSetMembers.get(setId) || [])];
             globalSets[setId] = {
               n: pageSet.name,
-              total: pageSet.total || 0,
-              items: [],
+              total: pageSet.total || members.length || 0,
+              items: members,
               bonuses: pageSet.bonuses || [],
             };
           }
@@ -524,11 +535,64 @@ async function run() {
     if (globalSets[sid]) trimmedSets[sid] = globalSets[sid];
   }
 
-  // 补齐 set.items（若来自 pageItemSets 没有 items 数组）
-  for (const [idStr, item] of Object.entries(globalItems)) {
-    if (item.setId && trimmedSets[item.setId] && trimmedSets[item.setId].items.length === 0) {
-      trimmedSets[item.setId].items.push(Number(idStr));
+  // 补齐 set.items（若某些套装来自跨职业 pageItemSets 或未被 pool 收录的成员）
+  for (const [sid, setObj] of Object.entries(trimmedSets)) {
+    for (const nid of globalPageSetMembers.get(sid) || []) {
+      if (!setObj.items.includes(nid)) {
+        setObj.items.push(nid);
+      }
     }
+    if (!setObj.total || setObj.total < setObj.items.length) {
+      setObj.total = setObj.items.length;
+    }
+  }
+  for (const [idStr, item] of Object.entries(globalItems)) {
+    const setObj = item.setId && trimmedSets[item.setId];
+    if (setObj) {
+      const nid = Number(idStr);
+      if (!setObj.items.includes(nid)) {
+        setObj.items.push(nid);
+      }
+      if (!setObj.total || setObj.total < setObj.items.length) {
+        setObj.total = setObj.items.length;
+      }
+    }
+  }
+
+  // 写入前校验全职业、全专精、全档位及时间轴覆盖完整性，校验失败时不覆盖既有快照
+  const requiredBands = ['20', '30', '40', '50', '60', '60-pvp'];
+  const problems = [];
+  for (const cls of CLASS_LIST) {
+    const cObj = classesOut[cls.key];
+    if (!cObj || !cObj.specs) {
+      problems.push(`缺少职业 ${cls.key}`);
+      continue;
+    }
+    const expectedSpecs = Object.keys(SPEC_ZH_NAMES[cls.key] || {});
+    for (const sk of expectedSpecs) {
+      const sp = cObj.specs[sk];
+      if (!sp) {
+        problems.push(`${cls.key} 缺少专精 ${sk}`);
+        continue;
+      }
+      if (!Array.isArray(sp.weights) || sp.weights.length === 0) {
+        problems.push(`${cls.key}.${sk} 缺少属性权重`);
+      }
+      for (const bk of requiredBands) {
+        if (!sp.bands?.[bk]?.['alliance|all']?.bis || !sp.bands?.[bk]?.['horde|all']?.bis) {
+          problems.push(`${cls.key}.${sk} 缺少档位 ${bk} 的阵营配装`);
+        }
+      }
+      if (!sp.timeline?.['alliance|all'] || !sp.timeline?.['horde|all']) {
+        problems.push(`${cls.key}.${sk} 缺少 10-60 逐级时间轴`);
+      }
+    }
+  }
+  if (Object.keys(globalItems).length < 100) {
+    problems.push(`物品库数量异常偏少: ${Object.keys(globalItems).length}`);
+  }
+  if (problems.length > 0) {
+    throw new Error(`BiS 快照覆盖度校验未通过（保留原有快照不覆盖）：\n  - ${problems.join('\n  - ')}`);
   }
 
   const totalSpecs = Object.values(classesOut).reduce((acc, c) => acc + Object.keys(c.specs).length, 0);
@@ -552,7 +616,9 @@ async function run() {
   };
 
   fs.mkdirSync(path.dirname(OUT_PATH), { recursive: true });
-  fs.writeFileSync(OUT_PATH, JSON.stringify(output), 'utf8');
+  const tmpPath = `${OUT_PATH}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(output), 'utf8');
+  fs.renameSync(tmpPath, OUT_PATH);
   const kb = (fs.statSync(OUT_PATH).size / 1024).toFixed(1);
   console.log(`[✓] BiS 快照已写入 ${OUT_PATH} (${kb} KB)`);
   console.log(`    职业=${output.meta.classCount}, 专精=${output.meta.specCount}, 物品=${output.meta.itemCount}, 分组=${output.meta.groupCount}, 套装=${output.meta.setCount}, 任务链=${output.meta.chainCount}`);

@@ -1699,7 +1699,7 @@ function normalizeWowfString(str) {
   });
 }
 
-function normalizeWowfDatasetText(dataset) {
+export function normalizeWowfDatasetText(dataset) {
   if (!dataset || typeof dataset !== 'object') return;
   const walk = node => {
     if (!node || typeof node !== 'object') return;
@@ -3127,7 +3127,7 @@ function cloneSnapshotValue(value) {
  * @param {Buffer | { questieDbBuf?: Buffer | null, useSnapshotOnly?: boolean, snapshot?: any } | null} questieSource
  * @returns {Promise<any>}
  */
-async function buildWoWFDataset(cacheDir, _getHeaders, questieSource = null) {
+export async function buildWoWFDataset(cacheDir, _getHeaders, questieSource = null) {
   const snapshot = loadWowfSnapshot();
 
   // 先预填 12 大专业冲级与无限服特色指南元数据（人工校对的坐标版始终优先于快照里的纯文字版）
@@ -3375,7 +3375,7 @@ function toCompactLuaValue(val) {
 /**
  * 生成 WoWF/Data.lua 文件内容
  */
-function generateWoWFDataLua(dataset) {
+export function generateWoWFDataLua(dataset) {
   const { bisGuides, ...rest } = dataset;
   let out = `-- Auto-generated from local dataset snapshot (DB v${dataset.meta.dbVersion} @ ${dataset.meta.updatedAt})
 WoWF_Data = ${toLuaValue(rest, 0)}

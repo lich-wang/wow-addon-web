@@ -183,6 +183,7 @@ local state = {
   bisProfMode = "auto", -- BiS 专业制造开关："auto" | "all" | "none"
   bisHideDone = true, -- BiS 配装页是否隐藏已毕业部位
   expandedBisSlots = {}, -- 已手动展开备选列表的 BiS 部位
+  webSpecIndex = nil, -- Web 百科临时指定的专精索引（不写入持久化 SavedVariables）
 }
 
 local PERSISTED_STATE_KEYS = {
@@ -531,9 +532,12 @@ local function SyncPlayerCharacter(overrideLevel)
     state.classKey = resolvedClass
     state.faction = faction
     state.routeId = routeId
-    local detectedSpec = DetectActiveTalentSpec(resolvedClass)
     local clsData = Data.classes and Data.classes[resolvedClass]
-    if detectedSpec and clsData and clsData.specs and clsData.specs[detectedSpec] then
+    local webSpec = tonumber(state.webSpecIndex)
+    local detectedSpec = DetectActiveTalentSpec(resolvedClass)
+    if webSpec and clsData and clsData.specs and clsData.specs[webSpec] then
+      state.specIndex = webSpec
+    elseif detectedSpec and clsData and clsData.specs and clsData.specs[detectedSpec] then
       state.specIndex = detectedSpec
     elseif prevClass ~= resolvedClass or not state.specIndex or not (clsData and clsData.specs and clsData.specs[state.specIndex]) then
       state.specIndex = 1
@@ -4905,7 +4909,8 @@ local function RenderTabSmartMatch()
         elseif r.status == "empty_slot" then
           tag = "|cffff5555(空槽补齐)|r"
         elseif bisRes.hasGearData then
-          tag = r.higherIlvlCurrent and "|cffaaaaaa(当前装等更高)|r" or string.format("|cffffd100(+%.1f分)|r", r.deltaScore or 0)
+          tag = r.higherIlvlCurrent and "|cffaaaaaa(当前装等更高)|r"
+            or string.format("|cffffd100(%s%+.1f分)|r", r.scoreEstimated and "预计 " or "", r.deltaScore or 0)
         else
           tag = string.format("|cff71d5ff(评分 %.1f)|r", r.targetScore or 0)
         end
@@ -4913,7 +4918,11 @@ local function RenderTabSmartMatch()
         table.insert(bisLines, string.format("  %d. [%s] %s %s%s", i, r.slotZh, itemLink, tag, srcHint))
       end
       if #topRecs == 0 then
-        table.insert(bisLines, "|cff00ff00当前档位目标装备已全部毕业！|r")
+        if (s.noUpgradeCount or 0) > 0 and (s.bisCount or 0) < (s.totalSlots or 0) then
+          table.insert(bisLines, "|cff00ffcc当前已有装备评分均不低于本档位推荐，无需换装！|r")
+        else
+          table.insert(bisLines, "|cff00ff00当前档位目标装备已全部毕业！|r")
+        end
       elseif #(bisRes.dungeonRanks or {}) > 0 then
         local drParts = {}
         for i = 1, math.min(2, #bisRes.dungeonRanks) do
@@ -7564,10 +7573,12 @@ local function FormatBisStatusTag(entry, hasGearData)
   elseif hasGearData then
     if entry.higherIlvlCurrent then
       return "|cffaaaaaa[当前装等更高]|r"
-    elseif entry.currentEstimated then
-      return string.format("|cffffd100[预计 +%.1f分]|r", entry.deltaScore or 0)
+    elseif entry.noUpgrade then
+      return string.format("|cffaaaaaa[无需换装 %+.1f分]|r", entry.deltaScore or 0)
+    elseif entry.scoreEstimated then
+      return string.format("|cffffd100[预计 %+.1f分]|r", entry.deltaScore or 0)
     else
-      return string.format("|cffffd100[+%.1f分]|r", entry.deltaScore or 0)
+      return string.format("|cffffd100[%+.1f分]|r", entry.deltaScore or 0)
     end
   end
   return string.format("|cff71d5ff[评分 %.1f]|r", entry.targetScore or 0)
@@ -7723,9 +7734,10 @@ local function RenderTabBisGuideImpl()
   ))
   if res.hasGearData then
     local emptyTag = (s.emptyCount and s.emptyCount > 0) and string.format("  ·  空槽 |cffff5555%d|r", s.emptyCount) or ""
+    local noUpTag = (s.noUpgradeCount and s.noUpgradeCount > 0) and string.format("  ·  无需换装 |cffaaaaaa%d|r", s.noUpgradeCount) or ""
     table.insert(overviewLines, string.format(
-      "|cff00ffcc毕业进度:|r 已装备 BiS |cff00ff00%d/%d|r  ·  背包/银行已有 |cff00ffcc%d|r  ·  待提升 |cffffd100%d|r%s",
-      s.bisCount or 0, s.totalSlots or 0, s.ownedBagCount or 0, s.upgradeCount or 0, emptyTag
+      "|cff00ffcc毕业进度:|r 已装备 BiS |cff00ff00%d/%d|r  ·  背包/银行已有 |cff00ffcc%d|r  ·  待提升 |cffffd100%d|r%s%s",
+      s.bisCount or 0, s.totalSlots or 0, s.ownedBagCount or 0, s.upgradeCount or 0, noUpTag, emptyTag
     ))
   else
     table.insert(overviewLines, "|cff99e6ff装备扫描:|r 当前未检测到角色穿戴装备（或正处于网页百科预览），已按专精权重排列完整目标装备。")
@@ -7861,11 +7873,17 @@ local function RenderTabBisGuideImpl()
   if viewMode == "recommend" then
     local recs = res.recommendations or {}
     if #recs == 0 then
+      local emptyBody
+      if #(res.completedSlots or {}) > 0 and (s.noUpgradeCount or 0) == 0 then
+        emptyBody = "恭喜！当前匹配到的部位均已达到本档位 BiS，可尝试切换至「60 级 PvP」或清空来源/关键词筛选查看全部。"
+      elseif (s.noUpgradeCount or 0) > 0 and sourceFilter == "all" and (not state.searchQuery or state.searchQuery == "") then
+        emptyBody = "当前穿戴装备的评分均已不低于本档位推荐目标，暂无必须更换的提升项；可切至「按部位全览」查看每格详细对比。"
+      else
+        emptyBody = "当前来源筛选或搜索关键词下暂无匹配装备，请调整顶部筛选或清空搜索框。"
+      end
       list:Add({
         title = "|cff00ff00[BiS配装] 当前筛选下没有待提升装备|r",
-        body = (s.bisCount or 0) > 0
-          and "恭喜！当前匹配到的部位均已达到本档位 BiS，可尝试切换至「60 级 PvP」或清空来源/关键词筛选查看全部。"
-          or "当前来源筛选或搜索关键词下暂无匹配装备，请调整顶部筛选或清空搜索框。",
+        body = emptyBody,
         theme = "milestone",
       })
     else
@@ -7998,6 +8016,23 @@ local function RenderTabBisGuideImpl()
   list:Finish()
 end
 flipBuy.renderBis = RenderTabBisGuideImpl
+if WoWF_BisGuide then
+  WoWF_BisGuide._ApplyWebOverrides = function(opts)
+    opts = opts or {}
+    if opts.specIndex ~= nil then
+      state.webSpecIndex = tonumber(opts.specIndex)
+      if state.webSpecIndex then
+        state.specIndex = state.webSpecIndex
+      end
+    else
+      state.webSpecIndex = nil
+      state.specIndex = 1
+    end
+    state.bisBand = opts.bisBand or "auto"
+    state.bisView = opts.bisView or "recommend"
+    state.bisSourceFilter = opts.bisSourceFilter or "all"
+  end
+end
 end
 
 local function RenderTabCraftArb()
@@ -9427,6 +9462,9 @@ pcall(eventFrame.RegisterEvent, eventFrame, "BAG_UPDATE_DELAYED")
 pcall(eventFrame.RegisterEvent, eventFrame, "PLAYER_EQUIPMENT_CHANGED")
 pcall(eventFrame.RegisterEvent, eventFrame, "UNIT_INVENTORY_CHANGED")
 pcall(eventFrame.RegisterEvent, eventFrame, "BANKFRAME_OPENED")
+pcall(eventFrame.RegisterEvent, eventFrame, "BANKFRAME_CLOSED")
+pcall(eventFrame.RegisterEvent, eventFrame, "PLAYERBANKSLOTS_CHANGED")
+pcall(eventFrame.RegisterEvent, eventFrame, "PLAYERBANKBAGSLOTS_CHANGED")
 for _, questEv in ipairs({ "QUEST_TURNED_IN", "QUEST_ACCEPTED", "QUEST_REMOVED", "QUEST_LOG_UPDATE" }) do
   pcall(eventFrame.RegisterEvent, eventFrame, questEv)
 end
@@ -9507,9 +9545,13 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
     DEFAULT_CHAT_FRAME:AddMessage("|cff00ffcc[巫妖王的无限百科]|r " .. table.concat(msgParts, " · ") .. " (输入 /wowf 查看详情)")
     RefreshUI()
   elseif event == "UPDATE_FACTION" or event == "BAG_UPDATE_DELAYED" then
-    if event == "BAG_UPDATE_DELAYED" and WoWF_CraftArb and WoWF_CraftArb.MerchantSeller
-      and WoWF_CraftArb.MerchantSeller.OnEvent then
-      pcall(WoWF_CraftArb.MerchantSeller.OnEvent, event)
+    if event == "BAG_UPDATE_DELAYED" then
+      if WoWF_CraftArb and WoWF_CraftArb.MerchantSeller and WoWF_CraftArb.MerchantSeller.OnEvent then
+        pcall(WoWF_CraftArb.MerchantSeller.OnEvent, event)
+      end
+      if flipBuy.isBankOpen and WoWF_BisGuide and WoWF_BisGuide.HarvestBank then
+        pcall(WoWF_BisGuide.HarvestBank)
+      end
     end
     local refreshReputation = (event == "UPDATE_FACTION" and state.activeTab == 9)
     if mainFrame and mainFrame:IsShown() and (state.activeTab == 1 or state.activeTab == 2 or state.activeTab == 10 or refreshReputation) then
@@ -9520,6 +9562,16 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
       ScheduleRefresh(true, 0.2)
     end
   elseif event == "BANKFRAME_OPENED" then
+    flipBuy.isBankOpen = true
+    if WoWF_BisGuide and WoWF_BisGuide.HarvestBank then
+      pcall(WoWF_BisGuide.HarvestBank)
+    end
+    if mainFrame and mainFrame:IsShown() and (state.activeTab == 1 or state.activeTab == 10) then
+      ScheduleRefresh(true, 0.2)
+    end
+  elseif event == "BANKFRAME_CLOSED" then
+    flipBuy.isBankOpen = false
+  elseif event == "PLAYERBANKSLOTS_CHANGED" or event == "PLAYERBANKBAGSLOTS_CHANGED" then
     if WoWF_BisGuide and WoWF_BisGuide.HarvestBank then
       pcall(WoWF_BisGuide.HarvestBank)
     end

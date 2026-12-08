@@ -5,6 +5,7 @@ import { WoWSimulatorRuntime } from './runtime.js';
 import { SAMPLE_WOWF_DATA_LUA } from './sample-data.js';
 import { stripWoWFormatting } from './text-measure.js';
 import { generateHtmlReport } from './html-report.js';
+import { buildWoWFDataset, normalizeWowfDatasetText, generateWoWFDataLua } from '../locales/wowf.js';
 
 // 坐标数值：兼容整点/多位小数、半角/全角逗号，用于校验可见文案中不得残留坐标
 const COORD_TEXT_PATTERN = /\b\d{1,3}(?:\.\d+)?\s*[,，]\s*\d{1,3}(?:\.\d+)?\b/;
@@ -3707,19 +3708,30 @@ async function main() {
     }
   }
 
-  // BiS 配装指导回归：验证真实全职业快照加载、Mage 60 奥/火/冰、已穿戴/背包/双槽匹配、双手武器、萨满/德鲁伊专精映射及三视图/无装备降级
+  // BiS 配装指导回归：验证真实全职业快照加载、Mage 60 奥/火/冰、已穿戴/背包/双槽匹配、双手武器、命中上限、负提升排除、银行缓存、网页覆盖与三视图切换
   if (opts.assert && addonName.toLowerCase() === 'wowf') {
     const bisChecks = [];
     const wikiDataPath = path.resolve('public/wiki/data.lua');
+    const isDefaultRepoAddon = !opts.wowDir && opts.addonDir === path.resolve('addons/WoWF');
     let bisFiles = files;
-    if (!files.some((f) => f.filename.includes('public/addons/wowf.zip')) && fs.existsSync(wikiDataPath)) {
+    if (isDefaultRepoAddon && !files.some((f) => f.filename.includes('public/addons/wowf.zip'))) {
+      let realDataContent = null;
+      let realDataName = 'Data.lua (public/wiki/data.lua)';
+      if (fs.existsSync(wikiDataPath)) {
+        realDataContent = fs.readFileSync(wikiDataPath, 'utf8');
+      } else {
+        const dataset = await buildWoWFDataset(path.resolve('.cache'), () => ({}), null);
+        normalizeWowfDatasetText(dataset);
+        realDataContent = generateWoWFDataLua(dataset);
+        realDataName = 'Data.lua (in-memory)';
+      }
       bisFiles = [
-        { filename: 'Data.lua (public/wiki/data.lua)', content: fs.readFileSync(wikiDataPath, 'utf8') },
+        { filename: realDataName, content: realDataContent },
         ...files.filter((f) => !isDataLuaFile(f)),
       ];
     }
 
-    // 1. 法师 60 级：已穿戴头(226935)、武器(13964)、互换双戒(20682/272406)，背包已有副手(18316)
+    // 1. 法师 60 级：已穿戴头(226935)、武器(13964)、互换双戒(20682/272406)，背包用对象写法验证 object bagItems 与快照深拷贝隔离
     const mageRt = new WoWSimulatorRuntime({
       level: 60,
       classKey: 'MAGE',
@@ -3737,7 +3749,13 @@ async function main() {
         12: 272406, // Finger2: 互换位置
       },
       bagItems: {
-        0: [18316], // OffHand: 亚奎门塔斯之魂 在背包中
+        0: { 1: 18316, _numSlots: 16 }, // OffHand: 亚奎门塔斯之魂（对象背包形态 + _numSlots）
+      },
+      itemStats: {
+        990001: { ITEM_MOD_SPELL_POWER_SHORT: 120, ITEM_MOD_HIT_RATING_SHORT: 10 },
+        990002: { ITEM_MOD_SPELL_POWER_SHORT: 30, ITEM_MOD_HIT_RATING_SHORT: 4 },
+        990003: { ITEM_MOD_SPELL_POWER_SHORT: 30 },
+        990004: { ITEM_MOD_SPELL_POWER_SHORT: 999, ITEM_MOD_INTELLECT_SHORT: 99 },
       },
     });
     const mageLoaded = mageRt.loadAddon(addonName, bisFiles);
@@ -3753,9 +3771,19 @@ async function main() {
       && overviewCard.body.includes('命中')
       && overviewCard.body.includes('已装备 BiS 4/')
       && overviewCard.body.includes('背包/银行已有 1')]);
-    // 副手已在背包中应置顶推荐且标注背包已有
+
+    // 验证快照深拷贝隔离：修改运行期 charState.bagItems / itemStats 不应污染已导出的 mageSnap
+    mageRt.charState.bagItems[0][2] = 999999;
+    mageRt.charState.itemStats[990001].ITEM_MOD_SPELL_POWER_SHORT = 1;
+    bisChecks.push(['快照bagItems与itemStats深拷贝隔离',
+      mageSnap.charState.bagItems[0][2] === undefined
+      && mageSnap.charState.itemStats[990001].ITEM_MOD_SPELL_POWER_SHORT === 120]);
+    delete mageRt.charState.bagItems[0][2];
+    mageRt.charState.itemStats[990001].ITEM_MOD_SPELL_POWER_SHORT = 120;
+
+    // 副手已在背包中应置顶推荐且标注背包已有（并验证 object bagItems 槽位扫描生效）
     const firstRecCard = mageCards.find((c) => c.title.startsWith('#1 '));
-    bisChecks.push(['背包已有副手置顶且已装备BiS不再推荐',
+    bisChecks.push(['对象形态背包物品扫描且副手置顶',
       Boolean(firstRecCard)
       && firstRecCard.title.includes('[副手]')
       && firstRecCard.title.includes('背包已有')
@@ -3769,7 +3797,7 @@ async function main() {
     bisChecks.push(['智能匹配首页包含BiS摘要卡',
       smartBisSnap.luaErrors.length === 0 && Boolean(smartBisCard) && smartBisCard.body.includes('已毕业 4/')]);
 
-    // 验证 Lua 侧各专精、双手武器与三视图
+    // 验证 Lua 侧各专精、双手武器、命中上限、负提升排除与银行缓存保护
     mageRt.execLua(`
       local bis = WoWF_BisGuide
       local arcaneRes = bis.Analyse({ classKey = "MAGE", specObj = "奥术", faction = "alliance", level = 60, gearOverride = { hasGearData = false, equipped = {}, bagItems = {}, bankItems = {} } })
@@ -3783,6 +3811,62 @@ async function main() {
         classKey = "WARRIOR", specObj = "武器", faction = "alliance", level = 60,
         gearOverride = { hasGearData = true, equipped = { Weapon = 18538 }, equippedLinks = {}, bagItems = {}, bankItems = {} }
       })
+      local armsHasOffHand = false
+      for _, e in ipairs(armsRes and armsRes.bySlot or {}) do
+        if e.slotKey == "OffHand" then armsHasOffHand = true end
+      end
+
+      -- 命中上限：冰法 talentHit=6, Lv60 PvE cap=16；穿戴已知10%命中装(990001)后已满上限
+      local frostData = WoWF_Data.bisGuides.classes.MAGE.specs.frost
+      local frostHitCap = bis.ResolveHitCap(frostData, 60, "60")
+      local hitSlotKey, hitTargetId
+      local frostCappedRes = bis.Analyse({
+        classKey = "MAGE", specObj = "冰霜", faction = "alliance", level = 60,
+        gearOverride = { hasGearData = true, equipped = { Chest = 990001 }, equippedLinks = {}, bagItems = {}, bankItems = {} }
+      })
+      local hitTargetIds = frostCappedRes and frostCappedRes.build and frostCappedRes.build.bisSlots or {}
+      local frostHitCappedReasons = 0
+      for _, e in ipairs(frostCappedRes and frostCappedRes.bySlot or {}) do
+        for _, r in ipairs(e.reasons or {}) do
+          if string.find(r, "命中已达上限", 1, true) then frostHitCappedReasons = frostHitCappedReasons + 1 end
+        end
+      end
+      -- 当身上有未缓存属性装备(999888)时，含命中升级项应标注未计上限估算
+      local frostUncachedRes = bis.Analyse({
+        classKey = "MAGE", specObj = "冰霜", faction = "alliance", level = 60,
+        gearOverride = { hasGearData = true, equipped = { Wrist = 999888, Chest = 990003 }, equippedLinks = {}, bagItems = {}, bankItems = {} }
+      })
+      local uncappedEstCount = 0
+      for _, e in ipairs(frostUncachedRes and frostUncachedRes.bySlot or {}) do
+        for _, r in ipairs(e.reasons or {}) do
+          if string.find(r, "未计上限估算", 1, true) then uncappedEstCount = uncappedEstCount + 1 end
+        end
+      end
+
+      -- 负提升/无需换装：给胸部装上远高于20级目标的高分未知/已知装(990004)，验证不进入 recommendations 且 noUpgradeCount >= 1
+      local noUpgRes = bis.Analyse({
+        classKey = "MAGE", specObj = "奥术", faction = "alliance", level = 20, band = "20",
+        gearOverride = { hasGearData = true, equipped = { Chest = 990004 }, equippedLinks = {}, bagItems = {}, bankItems = {} }
+      })
+      local chestInRec = false
+      local hasBadSignFmt = false
+      for _, r in ipairs(noUpgRes and noUpgRes.recommendations or {}) do
+        if r.slotKey == "Chest" then chestInRec = true end
+      end
+      for _, e in ipairs(noUpgRes and noUpgRes.bySlot or {}) do
+        for _, txt in ipairs(e.reasons or {}) do
+          if string.find(txt, "+-", 1, true) then hasBadSignFmt = true end
+        end
+      end
+
+      -- 银行缓存安全：银行关闭(槽位=0)调用 HarvestBank 应保留旧缓存
+      local charKey = tostring((_G.UnitName and _G.UnitName("player")) or "player") .. "@" .. tostring((_G.GetRealmName and _G.GetRealmName()) or "Realm")
+      WoWFDB = WoWFDB or {}
+      WoWFDB.bisBankCache = WoWFDB.bisBankCache or {}
+      WoWFDB.bisBankCache[charKey] = { ["226935"] = true }
+      local foundClosed, updatedClosed = bis.HarvestBank()
+      local keptOldAfterClosed = WoWFDB.bisBankCache[charKey]["226935"] == true
+
       local shamEle = bis.ResolveSpecKey("SHAMAN", { name = "元素战斗" }, 2)
       local shamEnh = bis.ResolveSpecKey("SHAMAN", { name = "增强" }, 1)
       local shamRes = bis.ResolveSpecKey("SHAMAN", { name = "恢复" }, 3)
@@ -3795,42 +3879,96 @@ async function main() {
         fireRes and fireRes.build.specKey or "",
         frostRes and frostRes.build.specKey or "",
         tostring(ohInMage2h and ohInMage2h.status or ""),
+        tostring(armsHasOffHand),
         tostring(armsRes and armsRes.summary.emptyCount or -1),
         tostring(shamEle), tostring(shamEnh), tostring(shamRes),
         tostring(druCat), tostring(druBear),
+        tostring(frostHitCap or 0),
+        tostring(frostHitCappedReasons),
+        tostring(uncappedEstCount),
+        tostring(noUpgRes and noUpgRes.summary.noUpgradeCount or 0),
+        tostring(chestInRec),
+        tostring(hasBadSignFmt),
+        tostring(updatedClosed),
+        tostring(keptOldAfterClosed),
       }, "|"))
     `, 'bis-engine-assertions.lua');
     const emittedBis = mageRt.takeEmittedStrings();
-    const [spArc, spFire, spFrost, ohStatus, armsEmpty, sEle, sEnh, sRest, dCat, dBear] = (emittedBis[0] || '').split('|');
+    const [
+      spArc, spFire, spFrost, ohStatus, armsHasOh, armsEmpty,
+      sEle, sEnh, sRest, dCat, dBear,
+      frostCap, hitCappedCnt, uncappedCnt, noUpgCnt, headInRec, badSignFmt, bankUpdClosed, bankKeptClosed,
+    ] = (emittedBis[0] || '').split('|');
     bisChecks.push(['法师三专精映射正确', spArc === 'arcane' && spFire === 'fire' && spFrost === 'frost']);
     bisChecks.push(['持双手杖时不把副手标为红框空槽', ohStatus === 'upgrade']);
     bisChecks.push(['萨满与德鲁伊专精键显式映射正确',
       sEle === 'elemental' && sEnh === 'enhancement' && sRest === 'restoration' && dCat === 'feral-cat' && dBear === 'feral-bear']);
-    // 武器战本身目标为双手武器(18538)，持18538时不应误报副手空槽(共16槽去掉Weapon=15空槽)
-    bisChecks.push(['双手武器目标职业正确排除副手槽', Number(armsEmpty) >= 0 && Number(armsEmpty) <= 15]);
+    bisChecks.push(['双手武器目标职业(武器战)不含OffHand且空槽<=15',
+      armsHasOh === 'false' && Number(armsEmpty) >= 0 && Number(armsEmpty) <= 15]);
+    bisChecks.push(['冰法命中上限为16且满命中触发上限提示与未缓存估算提示',
+      Number(frostCap) === 16 && Number(hitCappedCnt) > 0 && Number(uncappedCnt) > 0]);
+    bisChecks.push(['负提升槽位计入noUpgradeCount并排除推荐且无+-格式',
+      Number(noUpgCnt) >= 1 && headInRec === 'false' && badSignFmt === 'false']);
+    bisChecks.push(['银行关闭时HarvestBank保留现有缓存',
+      bankUpdClosed === 'false' && bankKeptClosed === 'true']);
 
-    // 切换视图到「按部位全览」「按副本/来源」与「60 PvP」档位检查零报错
-    mageRt.runSlashCommand('/wowf bis');
-    for (const btnText of ['视图: 推荐优先', '视图: 按部位全览', '档位: 自动']) {
+    // 银行打开并写入 -1 银行槽后触发 PLAYERBANKSLOTS_CHANGED 应更新缓存
+    mageRt.charState.bagItems[-1] = { 1: 18316, 2: 20682, _numSlots: 24 };
+    mageRt.callLuaGlobal('__WOW_DISPATCH_EVENT__', 'PLAYERBANKSLOTS_CHANGED');
+    mageRt.execLua(`
+      local charKey = tostring((_G.UnitName and _G.UnitName("player")) or "player") .. "@" .. tostring((_G.GetRealmName and _G.GetRealmName()) or "Realm")
+      local c = WoWFDB and WoWFDB.bisBankCache and WoWFDB.bisBankCache[charKey] or {}
+      __WOW_BRIDGE__:emitString(tostring(c["18316"] == true) .. "|" .. tostring(c["226935"] == true))
+    `, 'bis-bank-open-check.lua');
+    const [bankHasNew, bankDropOld] = (mageRt.takeEmittedStrings()[0] || '').split('|');
+    bisChecks.push(['银行窗口事件更新bisBankCache', bankHasNew === 'true' && bankDropOld === 'false']);
+
+    // 精确按文本点击下拉框切换到「按部位全览」「按副本/来源聚合」与「60 级 PvP 配装」
+    const clickToolbarDropdown = (btnMatch, itemMatch) => {
       const snapNow = mageRt.getSnapshot();
       const targetBtn = Object.values(snapNow.frames).find(
-        (f) => f.frameType === 'Button' && isFrameTreeShown(f, snapNow.frames) && stripWoWFormatting(f.text).includes(btnText)
+        (f) => f.frameType === 'Button' && isFrameTreeShown(f, snapNow.frames) && stripWoWFormatting(f.text).includes(btnMatch)
       );
-      if (targetBtn) {
-        mageRt.triggerFrameScript(targetBtn.id, 'OnClick', 'LeftButton');
-        if (mageRt.getSnapshot().dropdown.open) {
-          const itemCount = mageRt.getSnapshot().dropdown.items.length;
-          mageRt.clickDropdownItem(btnText.includes('档位') ? itemCount : 2);
-        }
-      }
-    }
-    const postUiSnap = mageRt.getSnapshot();
-    const postUiCards = summarizeCards(postUiSnap);
-    bisChecks.push(['三视图与60PvP档位切换零Lua错误且有渲染卡片',
-      postUiSnap.luaErrors.length === 0 && postUiCards.length > 0 && !postUiCards.some((c) => hasBareCoord(c.title) || hasBareCoord(c.body))]);
+      if (!targetBtn) return { ok: false, snap: snapNow };
+      mageRt.triggerFrameScript(targetBtn.id, 'OnClick', 'LeftButton');
+      const ddSnap = mageRt.getSnapshot();
+      if (!ddSnap.dropdown.open) return { ok: false, snap: ddSnap };
+      const ddItem = ddSnap.dropdown.items.find((it) => stripWoWFormatting(it.text).includes(itemMatch));
+      if (!ddItem) return { ok: false, snap: ddSnap };
+      mageRt.clickDropdownItem(ddItem.index);
+      return { ok: true, snap: mageRt.getSnapshot() };
+    };
+
+    mageRt.runSlashCommand('/wowf bis');
+    const slotsRes = clickToolbarDropdown('视图:', '按部位全览');
+    const slotsBtns = Object.values(slotsRes.snap.frames)
+      .filter((f) => f.frameType === 'Button' && isFrameTreeShown(f, slotsRes.snap.frames))
+      .map((f) => stripWoWFormatting(f.text));
+    const slotsCards = summarizeCards(slotsRes.snap);
+    bisChecks.push(['切换按部位全览视图成功',
+      slotsRes.ok
+      && slotsBtns.some((t) => t.includes('视图: 按部位全览'))
+      && slotsCards.some((c) => c.title.includes('[颈部]'))
+      && !slotsCards.some((c) => /^#\d+ /.test(c.title))]);
+
+    const srcRes = clickToolbarDropdown('视图:', '按副本/来源');
+    const srcBtns = Object.values(srcRes.snap.frames)
+      .filter((f) => f.frameType === 'Button' && isFrameTreeShown(f, srcRes.snap.frames))
+      .map((f) => stripWoWFormatting(f.text));
+    const srcCards = summarizeCards(srcRes.snap);
+    bisChecks.push(['切换按副本/来源聚合视图成功',
+      srcRes.ok && srcBtns.some((t) => t.includes('视图: 按副本/来源')) && srcCards.some((c) => /共 \d+ 件/.test(c.title))]);
+
+    const pvpRes = clickToolbarDropdown('档位:', '60 级 PvP 配装');
+    const pvpCards = summarizeCards(pvpRes.snap);
+    bisChecks.push(['切换60级PvP档位成功且零报错无裸坐标',
+      pvpRes.ok
+      && pvpRes.snap.luaErrors.length === 0
+      && pvpCards.some((c) => c.body.includes('60 PvP') || c.body.includes('60 级 PvP'))
+      && !pvpCards.some((c) => hasBareCoord(c.title) || hasBareCoord(c.body))]);
     mageRt.destroy();
 
-    // 2. 无装备网页预览降级模式（equipped={}, bagItems={}）
+    // 2. 无装备网页预览降级模式与 _ApplyWebOverrides 校验
     const webRt = new WoWSimulatorRuntime({
       level: 60,
       classKey: 'MAGE',
@@ -3846,6 +3984,23 @@ async function main() {
       webSnap.luaErrors.length === 0
       && webCards.some((c) => c.body.includes('网页百科预览'))
       && !webCards.some((c) => c.title.includes('[空槽急需]'))]);
+
+    webRt.execLua(`
+      local fireIdx = 2
+      for i, sp in ipairs(WoWF_Data.classes.MAGE.specs or {}) do
+        if string.find(sp.name or "", "火", 1, true) then fireIdx = i break end
+      end
+      WoWF_BisGuide._ApplyWebOverrides({ specIndex = fireIdx, bisBand = "60-pvp", bisView = "slots", bisSourceFilter = "pvp" })
+    `, 'bis-web-overrides.lua');
+    webRt.runSlashCommand('/wowf bis');
+    const webOvSnap = webRt.getSnapshot();
+    const webOvCards = summarizeCards(webOvSnap);
+    const webOvHeader = webOvCards.find((c) => c.title.includes('[BiS配装]'));
+    bisChecks.push(['_ApplyWebOverrides切换火焰60PvP与视图成功',
+      webOvSnap.luaErrors.length === 0
+      && Boolean(webOvHeader)
+      && webOvHeader.title.includes('火焰')
+      && (webOvHeader.body.includes('60 PvP') || webOvHeader.body.includes('60 级 PvP'))]);
     webRt.destroy();
 
     const bisFailed = bisChecks.filter(([, ok]) => !ok);

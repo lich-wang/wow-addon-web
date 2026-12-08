@@ -344,7 +344,9 @@ export class WoWSimulatorRuntimeCore {
         if (!bags) return 0;
         const b = bags[bag] ?? bags[String(bag)];
         if (Array.isArray(b)) return b.length;
-        if (b && typeof b === 'object') return Object.keys(b).length;
+        if (b && typeof b === 'object') {
+          return b._numSlots ?? Math.max(0, ...Object.keys(b).map(Number).filter(Number.isFinite));
+        }
         return 0;
       },
       getBagItemId: (bag, slot) => {
@@ -540,6 +542,18 @@ export class WoWSimulatorRuntimeCore {
         skills: this.charState.skills.map((skill) => ({ ...skill })),
         equipped: { ...(this.charState.equipped || {}) },
         equippedLinks: { ...(this.charState.equippedLinks || {}) },
+        bagItems: Object.fromEntries(
+          Object.entries(this.charState.bagItems || {}).map(([k, v]) => [
+            k,
+            Array.isArray(v) ? [...v] : (v && typeof v === 'object' ? { ...v } : v),
+          ])
+        ),
+        itemStats: Object.fromEntries(
+          Object.entries(this.charState.itemStats || {}).map(([k, v]) => [
+            k,
+            v && typeof v === 'object' ? { ...v } : v,
+          ])
+        ),
       },
       loadedFiles: [...this.loadedFiles],
     };
