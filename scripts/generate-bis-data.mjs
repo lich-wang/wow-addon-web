@@ -6,6 +6,7 @@
  *
  * 重新生成：node scripts/generate-bis-data.mjs
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -179,6 +180,29 @@ function encodeDiffTimeline(levelMap) {
   return diff;
 }
 
+const CRAFTER_ONLY_PROF_PATTERNS = [
+  [/炼金|alchemy/i, 'alchemy'],
+  [/锻造|blacksmithing/i, 'blacksmithing'],
+  [/附魔|enchanting/i, 'enchanting'],
+  [/工程|engineering/i, 'engineering'],
+  [/制皮|leatherworking/i, 'leatherworking'],
+  [/裁缝|tailoring/i, 'tailoring'],
+  [/珠宝|jewelcrafting/i, 'jewelcrafting'],
+];
+
+function enrichCrafterOnlyProfession(srcObj) {
+  if (!srcObj || typeof srcObj !== 'object' || srcObj.p) return srcObj;
+  const text = String(srcObj.s || '');
+  if (!text.includes('仅限制作者') && !/\bBoP\b/i.test(text)) return srcObj;
+  for (const [re, profKey] of CRAFTER_ONLY_PROF_PATTERNS) {
+    if (re.test(text)) {
+      srcObj.p = profKey;
+      break;
+    }
+  }
+  return srcObj;
+}
+
 function compactSource(sideInfo) {
   if (!sideInfo) return null;
   const row = sideInfo.row || [];
@@ -193,7 +217,7 @@ function compactSource(sideInfo) {
     const qm = String(sideInfo.qc).match(/(\d+)/);
     if (qm) out.q = Number(qm[1]);
   }
-  return out;
+  return enrichCrafterOnlyProfession(out);
 }
 
 function compactChain(rawChain) {
@@ -232,6 +256,7 @@ async function run() {
   const globalItems = {};
   const globalChains = {};
   const classesOut = {};
+  const rawTimelineCoverage = new Map();
 
   for (const cls of CLASS_LIST) {
     console.log(`[bis] Fetching ${cls.key} (${cls.slug})...`);
@@ -380,11 +405,30 @@ async function run() {
       }
     }
 
-    // 处理 10-60 级逐级差分表
+    // 处理 10-60 级逐级差分表，并在差分前记录原始逐级覆盖与起始配装有效性
     for (const [tKey, tVal] of Object.entries(dataAll.t || {})) {
       const [specKey, faction, prof] = tKey.split('|');
       const sp = specMap[specKey];
-      if (!sp || !tVal?.l) continue;
+      if (!sp || !tVal?.l || typeof tVal.l !== 'object') continue;
+      const rawLevels = Object.keys(tVal.l)
+        .map(Number)
+        .filter(n => Number.isFinite(n))
+        .sort((a, b) => a - b);
+      const minLv = rawLevels[0];
+      const maxLv = rawLevels[rawLevels.length - 1];
+      const startMap = minLv != null ? parseLevelEntries(tVal.l[String(minLv)]) : {};
+      const startNonZero = Object.values(startMap).filter(id => id > 0).length;
+      const missingLevels = [];
+      for (let lv = 10; lv <= 60; lv++) {
+        if (!Array.isArray(tVal.l[String(lv)])) missingLevels.push(lv);
+      }
+      rawTimelineCoverage.set(`${cls.key}|${specKey}|${faction}|${prof}`, {
+        levelCount: rawLevels.length,
+        minLv,
+        maxLv,
+        startNonZero,
+        missingLevels,
+      });
       for (const entries of Object.values(tVal.l)) {
         for (const [, id] of entries) {
           if (Number(id) > 0) referencedItemIds.add(Number(id));
@@ -435,12 +479,16 @@ async function run() {
       const aRow = dataAll.rows?.alliance?.[idStr];
       const hRow = dataAll.rows?.horde?.[idStr];
 
-      const srcAlliance = compactSource(pItem?.side?.alliance) ||
-        extra.alliance ||
-        (aRow ? { t: aRow[2] || '', s: aRow[3] || '', g: aRow[6] || undefined, lv: aRow[7] || undefined } : null);
-      const srcHorde = compactSource(pItem?.side?.horde) ||
-        extra.horde ||
-        (hRow ? { t: hRow[2] || '', s: hRow[3] || '', g: hRow[6] || undefined, lv: hRow[7] || undefined } : null);
+      const srcAlliance = enrichCrafterOnlyProfession(
+        compactSource(pItem?.side?.alliance) ||
+          extra.alliance ||
+          (aRow ? { t: aRow[2] || '', s: aRow[3] || '', g: aRow[6] || undefined, lv: aRow[7] || undefined } : null)
+      );
+      const srcHorde = enrichCrafterOnlyProfession(
+        compactSource(pItem?.side?.horde) ||
+          extra.horde ||
+          (hRow ? { t: hRow[2] || '', s: hRow[3] || '', g: hRow[6] || undefined, lv: hRow[7] || undefined } : null)
+      );
 
       const src = {};
       if (srcAlliance && srcHorde && sameJson(srcAlliance, srcHorde)) {
@@ -583,8 +631,21 @@ async function run() {
           problems.push(`${cls.key}.${sk} 缺少档位 ${bk} 的阵营配装`);
         }
       }
-      if (!sp.timeline?.['alliance|all'] || !sp.timeline?.['horde|all']) {
-        problems.push(`${cls.key}.${sk} 缺少 10-60 逐级时间轴`);
+      for (const faction of ['alliance', 'horde']) {
+        const cov = rawTimelineCoverage.get(`${cls.key}|${sk}|${faction}|all`);
+        if (!cov) {
+          problems.push(`${cls.key}.${sk} 缺少 ${faction} 原始 10-60 逐级时间轴`);
+        } else {
+          if (cov.missingLevels.length > 0) {
+            problems.push(`${cls.key}.${sk} (${faction}) 原始时间轴缺失等级: ${cov.missingLevels.slice(0, 5).join(',')}`);
+          }
+          if (cov.startNonZero <= 0) {
+            problems.push(`${cls.key}.${sk} (${faction}) 起始等级(Lv.${cov.minLv ?? '?'})有效配装为空`);
+          }
+        }
+        if (!sp.timeline?.[`${faction}|all`] || Object.keys(sp.timeline[`${faction}|all`]).length === 0) {
+          problems.push(`${cls.key}.${sk} (${faction}) 差分时间轴为空`);
+        }
       }
     }
   }
@@ -616,9 +677,18 @@ async function run() {
   };
 
   fs.mkdirSync(path.dirname(OUT_PATH), { recursive: true });
-  const tmpPath = `${OUT_PATH}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(output), 'utf8');
-  fs.renameSync(tmpPath, OUT_PATH);
+  const tmpPath = `${OUT_PATH}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, JSON.stringify(output), 'utf8');
+    fs.renameSync(tmpPath, OUT_PATH);
+  } catch (err) {
+    try {
+      fs.rmSync(tmpPath, { force: true });
+    } catch {
+      // ignore cleanup error
+    }
+    throw err;
+  }
   const kb = (fs.statSync(OUT_PATH).size / 1024).toFixed(1);
   console.log(`[✓] BiS 快照已写入 ${OUT_PATH} (${kb} KB)`);
   console.log(`    职业=${output.meta.classCount}, 专精=${output.meta.specCount}, 物品=${output.meta.itemCount}, 分组=${output.meta.groupCount}, 套装=${output.meta.setCount}, 任务链=${output.meta.chainCount}`);

@@ -3711,22 +3711,14 @@ async function main() {
   // BiS 配装指导回归：验证真实全职业快照加载、Mage 60 奥/火/冰、已穿戴/背包/双槽匹配、双手武器、命中上限、负提升排除、银行缓存、网页覆盖与三视图切换
   if (opts.assert && addonName.toLowerCase() === 'wowf') {
     const bisChecks = [];
-    const wikiDataPath = path.resolve('public/wiki/data.lua');
     const isDefaultRepoAddon = !opts.wowDir && opts.addonDir === path.resolve('addons/WoWF');
     let bisFiles = files;
     if (isDefaultRepoAddon && !files.some((f) => f.filename.includes('public/addons/wowf.zip'))) {
-      let realDataContent = null;
-      let realDataName = 'Data.lua (public/wiki/data.lua)';
-      if (fs.existsSync(wikiDataPath)) {
-        realDataContent = fs.readFileSync(wikiDataPath, 'utf8');
-      } else {
-        const dataset = await buildWoWFDataset(path.resolve('.cache'), () => ({}), null);
-        normalizeWowfDatasetText(dataset);
-        realDataContent = generateWoWFDataLua(dataset);
-        realDataName = 'Data.lua (in-memory)';
-      }
+      // 默认仓库源码目录始终用当前提交数据在内存中生成 Data.lua，避免残留的过期 public/wiki/data.lua 污染回归
+      const dataset = await buildWoWFDataset(path.resolve('.cache'), () => ({}), null);
+      normalizeWowfDatasetText(dataset);
       bisFiles = [
-        { filename: realDataName, content: realDataContent },
+        { filename: 'Data.lua (in-memory)', content: generateWoWFDataLua(dataset) },
         ...files.filter((f) => !isDataLuaFile(f)),
       ];
     }
@@ -3756,6 +3748,8 @@ async function main() {
         990002: { ITEM_MOD_SPELL_POWER_SHORT: 30, ITEM_MOD_HIT_RATING_SHORT: 4 },
         990003: { ITEM_MOD_SPELL_POWER_SHORT: 30 },
         990004: { ITEM_MOD_SPELL_POWER_SHORT: 999, ITEM_MOD_INTELLECT_SHORT: 99 },
+        990008: { ITEM_MOD_SPELL_POWER_SHORT: 10, ITEM_MOD_HIT_RATING_SHORT: 3 },
+        990009: { ITEM_MOD_SPELL_POWER_SHORT: 10, ITEM_MOD_HIT_RATING_SHORT: 2 },
       },
     });
     const mageLoaded = mageRt.loadAddon(addonName, bisFiles);
@@ -3859,6 +3853,73 @@ async function main() {
         end
       end
 
+      -- 仅限制作者的结构化专业限制：联盟 40 级神圣骑士未学附魔时应从目标与备选排除 249397，学附魔/all 模式保留
+      local hpalNoEnch = bis.Analyse({ classKey = "PALADIN", specObj = "神圣", faction = "alliance", level = 40, band = "40", profMode = "auto", playerProfs = {}, gearOverride = { hasGearData = false, equipped = {}, bagItems = {}, bankItems = {} } })
+      local hpalEnch = bis.Analyse({ classKey = "PALADIN", specObj = "神圣", faction = "alliance", level = 40, band = "40", profMode = "auto", playerProfs = { "附魔" }, gearOverride = { hasGearData = false, equipped = {}, bagItems = {}, bankItems = {} } })
+      local hpalAll = bis.Analyse({ classKey = "PALADIN", specObj = "神圣", faction = "alliance", level = 40, band = "40", profMode = "all", playerProfs = {}, gearOverride = { hasGearData = false, equipped = {}, bagItems = {}, bankItems = {} } })
+      local noEnchHas249397 = (hpalNoEnch and hpalNoEnch.build.bisSlots.Ranged == 249397)
+      for _, aid in ipairs(hpalNoEnch and hpalNoEnch.build.altsBySlot.Ranged or {}) do
+        if aid == 249397 then noEnchHas249397 = true end
+      end
+      local enchHas249397 = (hpalEnch and hpalEnch.build.bisSlots.Ranged == 249397)
+      local allHas249397 = (hpalAll and hpalAll.build.bisSlots.Ranged == 249397)
+
+      -- 单/双手武器备选命中基线：毁灭术 50 级（单手目标 11784, 含双手备选 20536）；cap=4，Wrist(2命中)+OH(3命中)=5：
+      -- 1H 备选(11784) 保留 OH 基线=5 >= cap(4) -> 命中增量 0；2H 备选(20536) 卸下 OH 基线=2 < cap(4) -> 命中增量 > 0
+      local lockCapExact = bis.Analyse({
+        classKey = "WARLOCK", specObj = "毁灭", faction = "alliance", level = 50, band = "50",
+        gearOverride = { hasGearData = true, equipped = { Wrist = 990009, OffHand = 990008 }, equippedLinks = {}, bagItems = {}, bankItems = {} }
+      })
+      local alt1hExact, alt2hExact
+      for _, e in ipairs(lockCapExact and lockCapExact.bySlot or {}) do
+        if e.slotKey == "Weapon" then
+          for _, alt in ipairs(e.alts or {}) do
+            if alt.id == 11784 then alt1hExact = alt.score end
+            if alt.id == 20536 then alt2hExact = alt.score end
+          end
+        end
+      end
+      local _, _, _, _, base1hExact = bis.ScoreItem(11784, nil, WoWF_Data.bisGuides.classes.WARLOCK.specs.destruction)
+      local _, _, _, _, alt20536Base = bis.ScoreItem(20536, nil, WoWF_Data.bisGuides.classes.WARLOCK.specs.destruction)
+      local hitDiff1h = alt1hExact and (alt1hExact - base1hExact) or -1
+      local hitDiff2h = alt2hExact and (alt2hExact - alt20536Base) or -1
+
+      -- 双手武器估算比较计入被卸下的副手 & 无 ilvl 时标记 cannotCompare
+      local origGetItemInfo = _G.GetItemInfo
+      _G.GetItemInfo = function(item)
+        local sid = tostring(item or "")
+        if string.find(sid, "990005", 1, true) or string.find(sid, "990006", 1, true) then
+          return "测试紫装", "|cffa335ee|Hitem:990005:0:0:0:0:0:0:0|h[测试紫装]|h|r", 4, 63, 60, "武器", "单手", 1, "", 134400, 100
+        elseif string.find(sid, "990007", 1, true) then
+          return "未知装等副手", "|cff1eff00|Hitem:990007:0:0:0:0:0:0:0|h[未知装等副手]|h|r", 2, 0, 1, "护甲", "副手", 1, "", 134400, 100
+        end
+        return origGetItemInfo(item)
+      end
+      local armsSameEstRes = bis.Analyse({
+        classKey = "WARRIOR", specObj = "武器", faction = "alliance", level = 60,
+        gearOverride = { hasGearData = true, equipped = { Weapon = 990005, OffHand = 990006 }, equippedLinks = {}, bagItems = {}, bankItems = {} }
+      })
+      local armsUnknownEstRes = bis.Analyse({
+        classKey = "WARRIOR", specObj = "武器", faction = "alliance", level = 60,
+        gearOverride = { hasGearData = true, equipped = { Weapon = 990005, OffHand = 990007 }, equippedLinks = {}, bagItems = {}, bankItems = {} }
+      })
+      _G.GetItemInfo = origGetItemInfo
+      local armsSameDelta, armsUnknownCannotCompare
+      for _, e in ipairs(armsSameEstRes and armsSameEstRes.bySlot or {}) do
+        if e.slotKey == "Weapon" then armsSameDelta = e.deltaScore end
+      end
+      for _, e in ipairs(armsUnknownEstRes and armsUnknownEstRes.bySlot or {}) do
+        if e.slotKey == "Weapon" then armsUnknownCannotCompare = e.cannotCompare end
+      end
+
+      -- 联盟奥法 9 级共用 Lv.10 边界：当前已展示 263937，upcoming 不再重复预告 263937 且仍预告 1928
+      local arcLv9Res = bis.Analyse({ classKey = "MAGE", specObj = "奥术", faction = "alliance", level = 9, band = "auto", gearOverride = { hasGearData = false, equipped = {}, bagItems = {}, bankItems = {} } })
+      local upHas263937, upHas1928 = false, false
+      for _, u in ipairs(arcLv9Res and arcLv9Res.upcoming or {}) do
+        if u.itemId == 263937 then upHas263937 = true end
+        if u.itemId == 1928 then upHas1928 = true end
+      end
+
       -- 银行缓存安全：银行关闭(槽位=0)调用 HarvestBank 应保留旧缓存
       local charKey = tostring((_G.UnitName and _G.UnitName("player")) or "player") .. "@" .. tostring((_G.GetRealmName and _G.GetRealmName()) or "Realm")
       WoWFDB = WoWFDB or {}
@@ -3891,6 +3952,13 @@ async function main() {
         tostring(hasBadSignFmt),
         tostring(updatedClosed),
         tostring(keptOldAfterClosed),
+        tostring(noEnchHas249397),
+        tostring(enchHas249397),
+        tostring(allHas249397),
+        tostring(hitDiff1h == 0 and hitDiff2h > 0),
+        tostring(armsSameDelta ~= nil and armsSameDelta <= 0),
+        tostring(armsUnknownCannotCompare == true),
+        tostring(arcLv9Res and arcLv9Res.build.bisSlots.Weapon == 263937 and not upHas263937 and upHas1928),
       }, "|"))
     `, 'bis-engine-assertions.lua');
     const emittedBis = mageRt.takeEmittedStrings();
@@ -3898,6 +3966,7 @@ async function main() {
       spArc, spFire, spFrost, ohStatus, armsHasOh, armsEmpty,
       sEle, sEnh, sRest, dCat, dBear,
       frostCap, hitCappedCnt, uncappedCnt, noUpgCnt, headInRec, badSignFmt, bankUpdClosed, bankKeptClosed,
+      noEnch249397, ench249397, all249397, weaponAltHitOk, arms2hEstOk, arms2hCannotCompareOk, lv9BoundaryOk,
     ] = (emittedBis[0] || '').split('|');
     bisChecks.push(['法师三专精映射正确', spArc === 'arcane' && spFire === 'fire' && spFrost === 'frost']);
     bisChecks.push(['持双手杖时不把副手标为红框空槽', ohStatus === 'upgrade']);
@@ -3911,6 +3980,12 @@ async function main() {
       Number(noUpgCnt) >= 1 && headInRec === 'false' && badSignFmt === 'false']);
     bisChecks.push(['银行关闭时HarvestBank保留现有缓存',
       bankUpdClosed === 'false' && bankKeptClosed === 'true']);
+    bisChecks.push(['仅限制作者装备(249397)按专业限制过滤与放行',
+      noEnch249397 === 'false' && ench249397 === 'true' && all249397 === 'true']);
+    bisChecks.push(['单/双手武器备选分别按替换后命中基线折算', weaponAltHitOk === 'true']);
+    bisChecks.push(['双手估算换装计入副手贡献且未知装等标记无法比较',
+      arms2hEstOk === 'true' && arms2hCannotCompareOk === 'true']);
+    bisChecks.push(['9级自动档位与upcoming共用10级下界不重复预告263937', lv9BoundaryOk === 'true']);
 
     // 银行打开并写入 -1 银行槽后触发 PLAYERBANKSLOTS_CHANGED 应更新缓存
     mageRt.charState.bagItems[-1] = { 1: 18316, 2: 20682, _numSlots: 24 };

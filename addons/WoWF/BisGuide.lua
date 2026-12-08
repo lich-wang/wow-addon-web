@@ -494,6 +494,14 @@ function Bis.ResolveHitCap(specData, level, bandKey)
   return isSpell and 4 or 5
 end
 
+local function EstimateItemPower(ilvl, quality)
+  local lv = tonumber(ilvl) or 0
+  if lv <= 0 then return nil end
+  local q = tonumber(quality) or 1
+  local qBonus = (q >= 4 and 1.18) or (q == 3 and 1.05) or (q == 2 and 0.92) or 0.78
+  return lv * qBonus
+end
+
 ---按当前专精属性权重计算装备得分；不在库且客户端无属性时返回 estimated=true
 ---返回值: totalScore, estimated, ilvl, quality, nonHitScore, hitAmount, hitKnown
 function Bis.ScoreItem(itemID, itemLink, specData)
@@ -541,8 +549,8 @@ function Bis.ScoreItem(itemID, itemLink, specData)
   local cInfo = GetClientItemInfo(itemID, itemLink)
   local ilvl = (item and item.ilvl) or (cInfo and cInfo.ilvl) or 0
   local quality = (item and item.q) or (cInfo and cInfo.quality) or 1
-  local qBonus = (quality >= 4 and 1.18) or (quality == 3 and 1.05) or (quality == 2 and 0.92) or 0.78
-  return ilvl * qBonus, estimated, ilvl, quality, ilvl * qBonus, 0, false
+  local estPower = EstimateItemPower(ilvl, quality) or 0
+  return estPower, estimated, ilvl, quality, estPower, 0, false
 end
 
 local function GetItemSourceForFaction(item, faction)
@@ -680,16 +688,16 @@ function Bis.ResolveTargetBuild(opts)
       for _, def in ipairs(SLOT_DEFS) do
         local idAll = chosenAll[def.key] or 0
         local idNone = chosenNone[def.key] or 0
-        if idAll ~= idNone and idAll > 0 then
+        if idAll > 0 then
           local it = getById(bisData.items, idAll)
           local src = GetItemSourceForFaction(it, faction)
           if src and src.p and not profSet[src.p] then
-            bisSlots[def.key] = idNone
+            bisSlots[def.key] = (idNone ~= idAll) and idNone or 0
           else
             bisSlots[def.key] = idAll
           end
         else
-          bisSlots[def.key] = idAll
+          bisSlots[def.key] = 0
         end
       end
     end
@@ -702,15 +710,17 @@ function Bis.ResolveTargetBuild(opts)
     if baseVariant and baseVariant.bis then
       for k, v in pairs(baseVariant.bis) do bisSlots[k] = v end
     end
-    if profMode == "auto" and bandVariantAll and bandVariantNone and bandVariantAll ~= bandVariantNone then
+    if profMode == "auto" then
+      local refAll = (bandVariantAll and bandVariantAll.bis) or bisSlots
+      local refNone = (bandVariantNone and bandVariantNone.bis) or nil
       for _, def in ipairs(SLOT_DEFS) do
-        local idAll = bandVariantAll.bis and bandVariantAll.bis[def.key] or 0
-        local idNone = bandVariantNone.bis and bandVariantNone.bis[def.key] or 0
-        if idAll ~= idNone and idAll > 0 then
+        local idAll = refAll[def.key] or 0
+        local idNone = (refNone and refNone[def.key]) or 0
+        if idAll > 0 then
           local it = getById(bisData.items, idAll)
           local src = GetItemSourceForFaction(it, faction)
           if src and src.p and not profSet[src.p] then
-            bisSlots[def.key] = idNone
+            bisSlots[def.key] = (idNone ~= idAll) and idNone or 0
           end
         end
       end
@@ -1018,18 +1028,25 @@ function Bis.Analyse(opts)
           currentScore, currentEstimated, currentIlvl, currentQuality, currentBaseScore, currentHit = Bis.ScoreItem(currentId, currentLink, build.specData)
         end
       end
-      if def.key == "Weapon" and targetIs2H and (equipped.OffHand or 0) > 0 then
+      local mainHandHit = currentHit or 0
+      local offHandHit = 0
+      local ohIlvl, ohQuality = 0, 0
+      local hasReplacedOffHand = false
+      if def.key == "Weapon" and (equipped.OffHand or 0) > 0 then
         local ohCached = slotEquippedScoreCache.OffHand
-        local ohScore, ohEst, _, _, ohBase, ohHit
+        local ohScore, ohEst, ohBase
         if ohCached then
-          ohScore, ohEst, ohBase, ohHit = ohCached.score, ohCached.estimated, ohCached.baseScore, ohCached.hit
+          ohScore, ohEst, ohIlvl, ohQuality, ohBase, offHandHit = ohCached.score, ohCached.estimated, ohCached.ilvl, ohCached.quality, ohCached.baseScore, ohCached.hit or 0
         else
-          ohScore, ohEst, _, _, ohBase, ohHit = Bis.ScoreItem(equipped.OffHand, equippedLinks.OffHand, build.specData)
+          ohScore, ohEst, ohIlvl, ohQuality, ohBase, offHandHit = Bis.ScoreItem(equipped.OffHand, equippedLinks.OffHand, build.specData)
         end
-        currentScore = currentScore + ohScore
-        currentBaseScore = currentBaseScore + (ohBase or ohScore)
-        currentHit = currentHit + (ohHit or 0)
-        currentEstimated = currentEstimated or ohEst
+        if targetIs2H then
+          hasReplacedOffHand = true
+          currentScore = currentScore + ohScore
+          currentBaseScore = currentBaseScore + (ohBase or ohScore)
+          currentHit = mainHandHit + (offHandHit or 0)
+          currentEstimated = currentEstimated or ohEst
+        end
       end
 
       -- 按命中上限折算换装前后的有效命中收益
@@ -1060,8 +1077,11 @@ function Bis.Analyse(opts)
         if ait then
           local ascore, aest, _, _, abase, ahit = Bis.ScoreItem(aid, nil, build.specData)
           if canApplyHitCap and not aest and not targetEstimated then
-            local baseHit = max(0, totalCurrentHit - (currentHit or 0))
-            local effAltHit = max(0, min(hitCap, baseHit + (ahit or 0)) - baseHit)
+            local altReplacedHit = (def.key == "Weapon")
+              and (mainHandHit + ((ait.is2H == 1) and (offHandHit or 0) or 0))
+              or (currentHit or 0)
+            local altBaseHit = max(0, totalCurrentHit - altReplacedHit)
+            local effAltHit = max(0, min(hitCap, altBaseHit + (ahit or 0)) - altBaseHit)
             ascore = abase + effAltHit * hitWeight
           end
           local asrc = GetItemSourceForFaction(ait, build.faction)
@@ -1108,18 +1128,34 @@ function Bis.Analyse(opts)
 
       local deltaScore = 0
       local higherIlvlCurrent = false
+      local cannotCompare = false
       if currentId == 0 then
         deltaScore = max(1, effTargetScore)
       elseif not currentEstimated and not targetEstimated then
         deltaScore = effTargetScore - effCurrentScore
       else
-        -- 任一装备缺少属性只能估算时，使用同一套装等/品质估算体系，避免跨量纲相减
-        local ilvlDiff = (targetIlvl or 0) - (currentIlvl or 0)
-        if ilvlDiff < -4 and (currentQuality or 1) >= (targetQuality or 1) then
-          higherIlvlCurrent = true
+        -- 任一装备缺少属性只能估算时，使用同一套装等/品质估算体系；双手武器换装计入被卸下的副手
+        local tgtUnit = EstimateItemPower(targetIlvl, targetQuality)
+        local curMainUnit = EstimateItemPower(currentIlvl, currentQuality)
+        local curOhUnit = 0
+        if hasReplacedOffHand then
+          curOhUnit = EstimateItemPower(ohIlvl, ohQuality)
+        end
+        if not tgtUnit or not curMainUnit or (hasReplacedOffHand and not curOhUnit) then
+          cannotCompare = true
           deltaScore = 0
         else
-          deltaScore = max(2, ilvlDiff * 2.5 + ((targetQuality or 1) - (currentQuality or 1)) * 6)
+          local tgtEstTotal = hasReplacedOffHand and (tgtUnit * 2) or tgtUnit
+          local curEstTotal = curMainUnit + (hasReplacedOffHand and curOhUnit or 0)
+          local estDiff = tgtEstTotal - curEstTotal
+          if estDiff < -4 then
+            higherIlvlCurrent = true
+            deltaScore = 0
+          elseif estDiff <= 0 then
+            deltaScore = estDiff
+          else
+            deltaScore = max(1, estDiff)
+          end
         end
       end
 
@@ -1176,7 +1212,9 @@ function Bis.Analyse(opts)
         tinsert(reasons, setBonusNext)
       end
 
-      if hitCappedNote then
+      if cannotCompare then
+        tinsert(reasons, "当前被替换装备缺少可估算信息，无法直接比较评分")
+      elseif hitCappedNote then
         tinsert(reasons, format("命中已达上限(%d%%)，超出部分不计入提升", hitCap))
       elseif hitUncappedEstimate then
         tinsert(reasons, "未读取到全部已装备命中，含命中项为未计上限估算")
@@ -1210,6 +1248,7 @@ function Bis.Analyse(opts)
         currentEstimated = currentEstimated,
         targetEstimated = targetEstimated,
         scoreEstimated = scoreEstimated,
+        cannotCompare = cannotCompare,
         higherIlvlCurrent = higherIlvlCurrent,
         targetId = targetId,
         targetItem = targetItem,
@@ -1306,14 +1345,26 @@ function Bis.Analyse(opts)
     local tlAll = PickVariant(build.specData.timeline, build.faction, "all")
     local tlNone = PickVariant(build.specData.timeline, build.faction, "none")
     local function BuildEffectiveTimelineSlots(lv)
-      if lv < 10 then return {} end
-      local cAll = ReconstructTimelineAtLevel(tlAll, lv)
+      local effLv = max(10, lv)
+      local cAll = ReconstructTimelineAtLevel(tlAll, effLv)
       if build.profMode == "all" or not tlNone or tlNone == tlAll then
+        if build.profMode ~= "all" then
+          for _, def in ipairs(SLOT_DEFS) do
+            local idAll = cAll[def.key] or 0
+            if idAll > 0 then
+              local it = getById(bisData.items, idAll)
+              local src = it and GetItemSourceForFaction(it, build.faction) or nil
+              if src and src.p and (build.profMode == "none" or not (build.profSet or {})[src.p]) then
+                cAll[def.key] = 0
+              end
+            end
+          end
+        end
         local wIt = cAll.Weapon and cAll.Weapon > 0 and getById(bisData.items, cAll.Weapon) or nil
         if wIt and wIt.is2H == 1 then cAll.OffHand = 0 end
         return cAll
       end
-      local cNone = ReconstructTimelineAtLevel(tlNone, lv)
+      local cNone = ReconstructTimelineAtLevel(tlNone, effLv)
       if build.profMode == "none" then
         local wIt = cNone.Weapon and cNone.Weapon > 0 and getById(bisData.items, cNone.Weapon) or nil
         if wIt and wIt.is2H == 1 then cNone.OffHand = 0 end

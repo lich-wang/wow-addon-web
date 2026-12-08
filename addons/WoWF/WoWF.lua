@@ -4909,8 +4909,9 @@ local function RenderTabSmartMatch()
         elseif r.status == "empty_slot" then
           tag = "|cffff5555(空槽补齐)|r"
         elseif bisRes.hasGearData then
-          tag = r.higherIlvlCurrent and "|cffaaaaaa(当前装等更高)|r"
-            or string.format("|cffffd100(%s%+.1f分)|r", r.scoreEstimated and "预计 " or "", r.deltaScore or 0)
+          tag = r.cannotCompare and "|cffaaaaaa(无法比较)|r"
+            or (r.higherIlvlCurrent and "|cffaaaaaa(当前装等更高)|r"
+            or string.format("|cffffd100(%s%+.1f分)|r", r.scoreEstimated and "预计 " or "", r.deltaScore or 0))
         else
           tag = string.format("|cff71d5ff(评分 %.1f)|r", r.targetScore or 0)
         end
@@ -7571,7 +7572,9 @@ local function FormatBisStatusTag(entry, hasGearData)
   elseif entry.status == "empty_slot" then
     return "|cffff5555[空槽急需]|r"
   elseif hasGearData then
-    if entry.higherIlvlCurrent then
+    if entry.cannotCompare then
+      return "|cffaaaaaa[无法比较]|r"
+    elseif entry.higherIlvlCurrent then
       return "|cffaaaaaa[当前装等更高]|r"
     elseif entry.noUpgrade then
       return string.format("|cffaaaaaa[无需换装 %+.1f分]|r", entry.deltaScore or 0)
