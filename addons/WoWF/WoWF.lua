@@ -7529,9 +7529,14 @@ local function FormatBisQuestAndNpc(chain, fallbackLevel, faction, itemId)
     return nil, nil
   end
   local steps = {}
+  local hasZeroIdStep = false
   for _, st in ipairs(chain.steps) do
+    local sid = tonumber(st.id) or 0
+    if sid <= 0 then
+      hasZeroIdStep = true
+    end
     table.insert(steps, {
-      id = st.id,
+      id = sid,
       name = st.n,
       level = st.lv,
       npc = st.npc,
@@ -7552,14 +7557,58 @@ local function FormatBisQuestAndNpc(chain, fallbackLevel, faction, itemId)
     y = last.y,
     steps = steps,
   }
-  local qLink, qTree = FormatQuestWithSteps(qObj, fallbackLevel, last.zone, "      ", true, "bis_" .. tostring(itemId or last.id))
-  if #steps == 1 and last.npc and last.npc ~= "" then
-    local npcLink = FormatNpcMapLink(last.zone, last.npc, last.x, last.y)
-    if npcLink ~= "" then
-      qLink = qLink .. " — " .. npcLink
+  if not hasZeroIdStep then
+    local qLink, qTree = FormatQuestWithSteps(qObj, fallbackLevel, last.zone, "      ", true, "bis_" .. tostring(itemId or last.id))
+    if #steps == 1 and last.npc and last.npc ~= "" then
+      local npcLink = FormatNpcMapLink(last.zone, last.npc, last.x, last.y)
+      if npcLink ~= "" then
+        qLink = qLink .. " — " .. npcLink
+      end
     end
+    return qLink, qTree
   end
-  return qLink, qTree
+
+  local qLink = FormatQuestLink(qObj, fallbackLevel, last.zone)
+  if #steps == 1 then
+    if (last.npc and last.npc ~= "") or (last.zone and last.zone ~= "" and last.x and last.y) then
+      local npcLink = FormatNpcMapLink(last.zone, last.npc, last.x, last.y)
+      if npcLink ~= "" then
+        qLink = qLink .. " — " .. npcLink
+      end
+    end
+    return qLink, nil
+  end
+
+  local treeLines = {}
+  for idx, st in ipairs(steps) do
+    local stZone = (st.zone and st.zone ~= "") and st.zone or last.zone
+    local stepLabel
+    if (tonumber(st.id) or 0) > 0 then
+      local link = FormatQuestLink({
+        id = st.id,
+        name = st.name,
+        level = st.level or fallbackLevel,
+        faction = faction,
+        zone = stZone,
+        npc = st.npc,
+        x = st.x,
+        y = st.y,
+      }, fallbackLevel, stZone)
+      stepLabel = (idx == #steps) and link or ("|cff99e6ff" .. link .. "|r")
+    else
+      local color = (idx == #steps) and "|cffffd100" or "|cff99e6ff"
+      stepLabel = string.format("%s[%s]|r", color, tostring(st.name or "步骤"))
+    end
+    local npcSuffix = ""
+    if (st.npc and st.npc ~= "") or (stZone and stZone ~= "" and st.x and st.y) then
+      local npcLink = FormatNpcMapLink(stZone, st.npc, st.x, st.y)
+      if npcLink ~= "" then
+        npcSuffix = " — " .. npcLink
+      end
+    end
+    table.insert(treeLines, string.format("      %d. %s%s", idx, stepLabel, npcSuffix))
+  end
+  return qLink, table.concat(treeLines, "\n")
 end
 
 local function FormatBisStatusTag(entry, hasGearData)
@@ -7567,12 +7616,20 @@ local function FormatBisStatusTag(entry, hasGearData)
     return "|cff00ff00[已毕业]|r"
   elseif entry.status == "in_bag" then
     local cmpSuffix = entry.cannotCompare and "·无法比较" or ""
-    return entry.canEquipNow and string.format("|cff00ffcc[背包已有·可穿%s]|r", cmpSuffix)
-      or string.format("|cff00ffcc[背包已有·Lv.%d可穿%s]|r", entry.reqLv or 1, cmpSuffix)
+    if entry.canEquipNow then
+      return string.format("|cff00ffcc[背包已有·可穿%s]|r", cmpSuffix)
+    elseif entry.pairBlocked then
+      return string.format("|cff00ffcc[背包已有·待配齐%s]|r", cmpSuffix)
+    end
+    return string.format("|cff00ffcc[背包已有·Lv.%d可穿%s]|r", entry.reqLv or 1, cmpSuffix)
   elseif entry.status == "in_bank" then
     local cmpSuffix = entry.cannotCompare and "·无法比较" or ""
-    return entry.canEquipNow and string.format("|cff00ffcc[银行已有·可穿%s]|r", cmpSuffix)
-      or string.format("|cff00ffcc[银行已有·Lv.%d可穿%s]|r", entry.reqLv or 1, cmpSuffix)
+    if entry.canEquipNow then
+      return string.format("|cff00ffcc[银行已有·可穿%s]|r", cmpSuffix)
+    elseif entry.pairBlocked then
+      return string.format("|cff00ffcc[银行已有·待配齐%s]|r", cmpSuffix)
+    end
+    return string.format("|cff00ffcc[银行已有·Lv.%d可穿%s]|r", entry.reqLv or 1, cmpSuffix)
   elseif entry.status == "empty_slot" then
     return "|cffff5555[空槽急需]|r"
   elseif hasGearData then
@@ -7582,6 +7639,8 @@ local function FormatBisStatusTag(entry, hasGearData)
       return "|cffaaaaaa[当前装等更高]|r"
     elseif entry.noUpgrade then
       return string.format("|cffaaaaaa[无需换装 %+.1f分]|r", entry.deltaScore or 0)
+    elseif entry.setBonusLostUnquantified then
+      return string.format("|cffffa500[单件 %+.1f分·失套装]|r", entry.deltaScore or 0)
     elseif entry.scoreEstimated then
       return string.format("|cffffd100[预计 %+.1f分]|r", entry.deltaScore or 0)
     else
@@ -7657,13 +7716,18 @@ local function BuildBisSlotCard(list, entry, rankNum, build, hasGearData)
     for _, alt in ipairs(otherAlts) do
       local altLink = FormatBisItemName(alt.id, alt.item)
       local diffStr
-      local diffVal = tonumber(alt.deltaFromTarget) or 0
-      if diffVal > 0.05 then
-        diffStr = string.format("|cffaaaaaa(比首选少 %.1f分)|r", diffVal)
-      elseif diffVal < -0.05 then
-        diffStr = string.format("|cff00ff00(比首选多 %.1f分)|r", -diffVal)
+      if alt.cannotCompare then
+        diffStr = "|cffaaaaaa(无法比较)|r"
       else
-        diffStr = "|cff00ffcc(评分持平)|r"
+        local diffVal = tonumber(alt.deltaFromTarget) or 0
+        local estPrefix = alt.deltaEstimated and "估算" or ""
+        if diffVal > 0.05 then
+          diffStr = string.format("|cffaaaaaa(%s比首选少 %.1f分)|r", estPrefix, diffVal)
+        elseif diffVal < -0.05 then
+          diffStr = string.format("|cff00ff00(%s比首选多 %.1f分)|r", estPrefix, -diffVal)
+        else
+          diffStr = string.format("|cff00ffcc(%s评分持平)|r", estPrefix)
+        end
       end
       local ownedTag = alt.inBag and " |cff00ffcc[包内]|r" or (alt.inBank and " |cff00ffcc[银行]|r" or "")
       local altSrc = (alt.src and alt.src.s and alt.src.s ~= "") and (" — " .. alt.src.s) or ""
@@ -7887,9 +7951,11 @@ local function RenderTabBisGuideImpl()
     local recs = res.recommendations or {}
     if #recs == 0 then
       local emptyBody
-      if #(res.completedSlots or {}) > 0 and (s.noUpgradeCount or 0) == 0 then
+      local filteredSlots = res.bySlot or {}
+      local completedFiltered = res.completedSlots or {}
+      if #filteredSlots > 0 and #completedFiltered >= #filteredSlots then
         emptyBody = "恭喜！当前匹配到的部位均已达到本档位 BiS，可尝试切换至「60 级 PvP」或清空来源/关键词筛选查看全部。"
-      elseif (s.noUpgradeCount or 0) > 0 and sourceFilter == "all" and (not state.searchQuery or state.searchQuery == "") then
+      elseif #filteredSlots > 0 then
         emptyBody = "当前穿戴装备的评分均已不低于本档位推荐目标，暂无必须更换的提升项；可切至「按部位全览」查看每格详细对比。"
       else
         emptyBody = "当前来源筛选或搜索关键词下暂无匹配装备，请调整顶部筛选或清空搜索框。"

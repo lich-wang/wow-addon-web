@@ -884,6 +884,155 @@ local function PairDualSlots(slotA, slotB, targetA, targetB, equipped, bagItems,
   return targetA, targetB
 end
 
+---将套装奖励文本折算为属性分：(nonHitScore, hitAmount, quantifiable)
+local function ScoreSetBonusText(desc, specData)
+  local txt = tostring(desc or "")
+  if txt == "" then return 0, 0, false end
+  local wMap = BuildWeightLookup(specData)
+  local spWeight = wMap["Spell Power"] or 0
+  local healWeight = wMap["Healing"] or 0
+  local isSpellSpec = (tonumber(specData and specData.spellHit) or 0) == 1
+  local schools = (specData and specData.schools) or {}
+
+  local v1, v2 = match(txt, "^使法术和效果造成的治疗量提高最多(%d+)点，法术和效果造成的伤害提高最多(%d+)点")
+  if v1 and v2 then
+    return (tonumber(v1) or 0) * healWeight + (tonumber(v2) or 0) * spWeight, 0, true
+  end
+  local v = match(txt, "^提高所有法术和魔法效果所造成的伤害和治疗效果，最多(%d+)点")
+  if v then
+    return (tonumber(v) or 0) * (spWeight + healWeight), 0, true
+  end
+  v = match(txt, "^提高神圣法术和效果所造成的伤害，最多(%d+)点")
+  if v then
+    return (tonumber(v) or 0) * spWeight * (tonumber(schools.Holy) or 0), 0, true
+  end
+
+  local patterns = {
+    { pat = "^%+(%d+)%s*攻击强度", key = "Attack Power" },
+    { pat = "^%+(%d+)%s*力量", key = "Strength" },
+    { pat = "^%+(%d+)%s*敏捷", key = "Agility" },
+    { pat = "^%+(%d+)%s*智力", key = "Intellect" },
+    { pat = "^%+(%d+)%s*精神", key = "Spirit" },
+    { pat = "^%+(%d+)%s*耐力", key = "Stamina" },
+    { pat = "^耐力提高(%d+)点", key = "Stamina" },
+    { pat = "^%+(%d+)%s*护甲", key = "Armor" },
+    { pat = "^护甲值提高(%d+)点", key = "Armor" },
+    { pat = "^每5秒回复(%d+)点法力值", key = "Mana per 5 sec" },
+    { pat = "^防御技能提高(%d+)点", key = "Defense" },
+    { pat = "^防御提高(%d+)点", key = "Defense" },
+    { pat = "^使你的法术目标的魔法抗性降低(%d+)点", key = "Spell Penetration" },
+  }
+  for _, p in ipairs(patterns) do
+    local num = match(txt, p.pat)
+    if num then
+      return (tonumber(num) or 0) * (wMap[p.key] or 0), 0, true
+    end
+  end
+
+  v = match(txt, "^使你的命中几率提高([%d%.]+)%%")
+  if v then
+    return 0, tonumber(v) or 0, true
+  end
+  v = match(txt, "^使你造成爆击的几率提高([%d%.]+)%%")
+  if v then
+    return (tonumber(v) or 0) * (wMap["Critical Strike"] or 0), 0, true
+  end
+  v = match(txt, "^使你的法术造成爆击的几率提高([%d%.]+)%%")
+  if v then
+    return isSpellSpec and ((tonumber(v) or 0) * (wMap["Critical Strike"] or 0)) or 0, 0, true
+  end
+  v = match(txt, "^使你的近战攻击造成爆击的几率提高([%d%.]+)%%")
+  if v then
+    return (not isSpellSpec) and ((tonumber(v) or 0) * (wMap["Critical Strike"] or 0)) or 0, 0, true
+  end
+
+  if match(txt, "^%+%d+%s*所有魔法抗性") or match(txt, "^%+%d+%s*.-抗性") or match(txt, "抗性提高%d+点") then
+    return 0, 0, true
+  end
+
+  return 0, 0, false
+end
+
+---根据两组已配对目标（1H+OH 或 1H/2H 备选）计算换装损失/激活的套装加成
+local function EvaluateSwapSetTransition(setProgress, removedIds, addedIds, specData)
+  local lostBase, lostHit = 0, 0
+  local gainedBase, gainedHit = 0, 0
+  local lostLabels = {}
+  local lostUnquantified = false
+  local setBonusNext = nil
+
+  for _, spProg in pairs(setProgress or {}) do
+    local members = spProg.members
+    if type(members) == "table" then
+      local removedInSet, addedInSet = 0, 0
+      for _, rid in ipairs(removedIds) do
+        if rid and rid > 0 and members[rid] then
+          removedInSet = removedInSet + 1
+        end
+      end
+      local touchesAdded = false
+      for _, aid in ipairs(addedIds) do
+        if aid and aid > 0 and members[aid] then
+          addedInSet = addedInSet + 1
+          touchesAdded = true
+        end
+      end
+      if removedInSet > 0 or addedInSet > 0 then
+        local preCount = spProg.equipped or 0
+        local postCount = max(0, preCount - removedInSet + addedInSet)
+        if postCount ~= preCount then
+          local nextActivatedNeed = nil
+          for _, b in ipairs(spProg.bonuses or {}) do
+            local need = tonumber(b[1]) or 0
+            local desc = tostring(b[2] or "")
+            if need > 0 then
+              if need <= preCount and need > postCount then
+                local bBase, bHit, quantifiable = ScoreSetBonusText(desc, specData)
+                lostBase = lostBase + bBase
+                lostHit = lostHit + bHit
+                if not quantifiable then
+                  lostUnquantified = true
+                end
+                tinsert(lostLabels, format("【%s】%d件套(%s)", spProg.name or spProg.id or "套装", need, desc))
+              elseif need > preCount and need <= postCount then
+                local bBase, bHit = ScoreSetBonusText(desc, specData)
+                gainedBase = gainedBase + bBase
+                gainedHit = gainedHit + bHit
+                if touchesAdded and (not nextActivatedNeed or need < nextActivatedNeed) then
+                  nextActivatedNeed = need
+                end
+              end
+            end
+          end
+          if nextActivatedNeed and not setBonusNext then
+            setBonusNext = format("再拿即激活【%s】%d件套", spProg.name or spProg.id or "套装", nextActivatedNeed)
+          end
+        end
+      end
+    end
+  end
+
+  return {
+    lostBase = lostBase,
+    lostHit = lostHit,
+    gainedBase = gainedBase,
+    gainedHit = gainedHit,
+    lostLabels = lostLabels,
+    lostText = (#lostLabels > 0) and tconcat(lostLabels, "、") or nil,
+    lostUnquantified = lostUnquantified,
+    setBonusNext = setBonusNext,
+  }
+end
+
+local function CountDualSlotGroup(slots, keyA, keyB)
+  local counts = {}
+  local a = tonumber(slots and slots[keyA]) or 0
+  local b = tonumber(slots and slots[keyB]) or 0
+  if a > 0 then counts[a] = (counts[a] or 0) + 1 end
+  if b > 0 then counts[b] = (counts[b] or 0) + 1 end
+  return counts
+end
+
 ---分析当前角色装备与目标 BiS 差距，产出推荐列表、全槽位清单、副本收益排行与即将解锁预告
 function Bis.Analyse(opts)
   opts = opts or {}
@@ -1007,22 +1156,54 @@ function Bis.Analyse(opts)
       end
     end
   end
-  local totalCurrentHit = equippedHitTotal + talentHit
-  local gearAloneCapped = (hasGearData and allEquippedHitKnown and hitCap ~= nil and equippedHitTotal >= hitCap)
+  local activeSetHitTotal = 0
+  if hasGearData then
+    for _, spProg in pairs(setProgress) do
+      for _, b in ipairs(spProg.bonuses or {}) do
+        local need = tonumber(b[1]) or 0
+        if need > 0 and need <= (spProg.equipped or 0) then
+          local _, bHit = ScoreSetBonusText(b[2], build.specData)
+          activeSetHitTotal = activeSetHitTotal + (bHit or 0)
+        end
+      end
+    end
+  end
+  local totalCurrentHit = equippedHitTotal + activeSetHitTotal + talentHit
+  local gearAloneCapped = (hasGearData and allEquippedHitKnown and hitCap ~= nil and (equippedHitTotal + activeSetHitTotal) >= hitCap)
   local canApplyHitCap = (hasGearData and allEquippedHitKnown and hitCap ~= nil and hitWeight > 0 and (talentHitKnown or gearAloneCapped))
 
   -- 若当前装备双手武器且目标为单手+副手，整组比较（单手+副手 vs 已装备双手武器），避免主副手单独输给双手导致漏推荐
   local paired2hSwap = nil
   if hasGearData and equippedIs2H and not targetIs2H and (bisSlots.Weapon or 0) > 0 and (bisSlots.OffHand or 0) > 0 then
     local pMhId, pOhId = bisSlots.Weapon, bisSlots.OffHand
+    local mhItem = getById(bisData.items, pMhId)
+    local ohItem = getById(bisData.items, pOhId)
+    local mhSrc = GetItemSourceForFaction(mhItem, build.faction)
+    local ohSrc = GetItemSourceForFaction(ohItem, build.faction)
+    local mhReqLv = (mhItem and tonumber(mhItem.reqLv)) or (mhSrc and tonumber(mhSrc.lv)) or 0
+    local ohReqLv = (ohItem and tonumber(ohItem.reqLv)) or (ohSrc and tonumber(ohSrc.lv)) or 0
+    local mhInBag = (bagItems[pMhId] or 0) > 0
+    local ohInBag = (bagItems[pOhId] or 0) > 0
+    local mhOwned = mhInBag or (bankItems[pMhId] == true)
+    local ohOwned = ohInBag or (bankItems[pOhId] == true)
+    local mhLvOk = (mhReqLv == 0) or (build.level >= mhReqLv)
+    local ohLvOk = (ohReqLv == 0) or (build.level >= ohReqLv)
     local _, mhEst, mhIl, mhQ, mhBase, mhHit = Bis.ScoreItem(pMhId, nil, build.specData)
     local _, ohEst, ohIl, ohQ, ohBase, ohHit = Bis.ScoreItem(pOhId, nil, build.specData)
     local eqW = slotEquippedScoreCache.Weapon or {}
     paired2hSwap = {
       mhId = pMhId,
       ohId = pOhId,
-      mhItem = getById(bisData.items, pMhId),
-      ohItem = getById(bisData.items, pOhId),
+      mhItem = mhItem,
+      ohItem = ohItem,
+      mhReqLv = mhReqLv,
+      ohReqLv = ohReqLv,
+      mhOwned = mhOwned,
+      ohOwned = ohOwned,
+      mhLvOk = mhLvOk,
+      ohLvOk = ohLvOk,
+      pairReadyToEquip = mhOwned and ohOwned and mhLvOk and ohLvOk,
+      pairBothInBag = mhInBag and ohInBag,
       mhBase = mhBase or 0,
       mhHit = mhHit or 0,
       mhEst = mhEst,
@@ -1125,6 +1306,7 @@ function Bis.Analyse(opts)
       local hitUncappedEstimate = false
       local effTargetScore = targetScore
       local effCurrentScore = currentScore
+      local itemOnlyHitDelta = 0
       if isPairedSlot then
         effTargetScore = paired2hSwap.combBase + paired2hSwap.combHit * hitWeight
         effCurrentScore = paired2hSwap.eqScore
@@ -1135,11 +1317,13 @@ function Bis.Analyse(opts)
             local effTgtHit = max(0, min(hitCap, baseHit + paired2hSwap.combHit) - baseHit)
             effTargetScore = paired2hSwap.combBase + effTgtHit * hitWeight
             effCurrentScore = paired2hSwap.eqBase + effCurHit * hitWeight
+            itemOnlyHitDelta = (effTgtHit - effCurHit) * hitWeight
             if paired2hSwap.combHit > effTgtHit then
               hitCappedNote = true
             end
           elseif hasGearData and not paired2hSwap.combEst and not paired2hSwap.eqEst then
             hitUncappedEstimate = true
+            itemOnlyHitDelta = (paired2hSwap.combHit - paired2hSwap.eqHit) * hitWeight
           end
         end
       elseif hitWeight > 0 and ((targetHit or 0) > 0 or (currentHit or 0) > 0) then
@@ -1149,11 +1333,13 @@ function Bis.Analyse(opts)
           local effTgtHit = max(0, min(hitCap, baseHit + (targetHit or 0)) - baseHit)
           effTargetScore = targetBaseScore + effTgtHit * hitWeight
           effCurrentScore = currentBaseScore + effCurHit * hitWeight
+          itemOnlyHitDelta = (effTgtHit - effCurHit) * hitWeight
           if (targetHit or 0) > effTgtHit then
             hitCappedNote = true
           end
         elseif hasGearData and not targetEstimated and not currentEstimated then
           hitUncappedEstimate = true
+          itemOnlyHitDelta = ((targetHit or 0) - (currentHit or 0)) * hitWeight
         end
       end
 
@@ -1167,9 +1353,11 @@ function Bis.Analyse(opts)
       for idx, aid in ipairs(altList) do
         local ait = getById(bisData.items, aid)
         if ait then
-          local ascore, aest, _, _, abase, ahit = Bis.ScoreItem(aid, nil, build.specData)
+          local ascore, aest, ailvl, aquality, abase, ahit = Bis.ScoreItem(aid, nil, build.specData)
           local isAlt2H = (ait.is2H == 1)
           local deltaFromTarget
+          local deltaEstimated = false
+          local altCannotCompare = false
           if canApplyHitCap and not aest and not targetEstimated then
             local altReplacedHit = (def.key == "Weapon")
               and (mainHandHit + ((isAlt2H and hasOh) and (offHandHit or 0) or 0))
@@ -1178,24 +1366,66 @@ function Bis.Analyse(opts)
             local effAltHit = max(0, min(hitCap, altBaseHit + (ahit or 0)) - altBaseHit)
             ascore = abase + effAltHit * hitWeight
           end
-          if canCompareWeaponNets and not aest and not (isAlt2H and hasOh and ohEstVal) then
-            local altNet
-            if isPairedSlot then
-              -- 当前持双手武器时：双手备选单独对比当前双手武器；单手备选需搭配目标副手整组对比
+
+          if isPairedSlot and def.key == "OffHand" then
+            -- 2H -> 1H+OH 配对下的副手备选：统一以同一把主手搭配对比两套换装净收益，并重算组合命中
+            if not paired2hSwap.ohEst and not aest and (canCompareWeaponNets or not paired2hSwap.mhEst) then
+              local pBaseHit = max(0, totalCurrentHit - paired2hSwap.eqHit)
+              local tgtCombHit = paired2hSwap.mhHit + paired2hSwap.ohHit
+              local altCombHit = paired2hSwap.mhHit + (ahit or 0)
+              local tgtEffHit = canApplyHitCap and max(0, min(hitCap, pBaseHit + tgtCombHit) - pBaseHit) or tgtCombHit
+              local altEffHit = canApplyHitCap and max(0, min(hitCap, pBaseHit + altCombHit) - pBaseHit) or altCombHit
+              local tgtCombScore = paired2hSwap.mhBase + paired2hSwap.ohBase + tgtEffHit * hitWeight
+              local altCombScore = paired2hSwap.mhBase + abase + altEffHit * hitWeight
+              if canCompareWeaponNets then
+                local pOldHit = canApplyHitCap and max(0, min(hitCap, pBaseHit + paired2hSwap.eqHit) - pBaseHit) or paired2hSwap.eqHit
+                local pOldScore = paired2hSwap.eqBase + pOldHit * hitWeight
+                deltaFromTarget = (tgtCombScore - pOldScore) - (altCombScore - pOldScore)
+              else
+                deltaFromTarget = tgtCombScore - altCombScore
+              end
+            else
+              local ohUnit = EstimateItemPower(paired2hSwap.ohIlvl, paired2hSwap.ohQ)
+              local altUnit = EstimateItemPower(ailvl, aquality)
+              if ohUnit and altUnit then
+                deltaFromTarget = ohUnit - altUnit
+              else
+                altCannotCompare = true
+              end
+              deltaEstimated = true
+            end
+          elseif isPairedSlot and def.key == "Weapon" then
+            if canCompareWeaponNets and not aest then
               local pRepHit = paired2hSwap.eqHit
               local pBaseHit = max(0, totalCurrentHit - pRepHit)
               local pOldHit = canApplyHitCap and max(0, min(hitCap, pBaseHit + pRepHit) - pBaseHit) or pRepHit
               local pOldScore = paired2hSwap.eqBase + pOldHit * hitWeight
+              local altNet
               if isAlt2H or paired2hSwap.ohEst then
-                altNet = ascore - pOldScore
+                local effSingleHit = canApplyHitCap and max(0, min(hitCap, pBaseHit + (ahit or 0)) - pBaseHit) or (ahit or 0)
+                altNet = (abase + effSingleHit * hitWeight) - pOldScore
               else
                 local cHit = (ahit or 0) + paired2hSwap.ohHit
                 local cEffHit = canApplyHitCap and max(0, min(hitCap, pBaseHit + cHit) - pBaseHit) or cHit
                 altNet = (abase + paired2hSwap.ohBase + cEffHit * hitWeight) - pOldScore
               end
+              deltaFromTarget = targetNetForAlts - altNet
             else
+              local mhUnit = EstimateItemPower(paired2hSwap.mhIlvl, paired2hSwap.mhQ)
+              local ohUnit = EstimateItemPower(paired2hSwap.ohIlvl, paired2hSwap.ohQ)
+              local altUnit = EstimateItemPower(ailvl, aquality)
+              if mhUnit and altUnit and ((not isAlt2H) or ohUnit) then
+                deltaFromTarget = isAlt2H and ((mhUnit + ohUnit) - altUnit) or (mhUnit - altUnit)
+              else
+                altCannotCompare = true
+              end
+              deltaEstimated = true
+            end
+          elseif def.key == "Weapon" and hasGearData then
+            if canCompareWeaponNets and not aest and not (isAlt2H and hasOh and ohEstVal) then
               local altRepBase = mainHandBase + ((isAlt2H and hasOh) and ohBaseVal or 0)
               local altRepHit = mainHandHit + ((isAlt2H and hasOh) and (offHandHit or 0) or 0)
+              local altNet
               if canApplyHitCap then
                 local altBaseHit = max(0, totalCurrentHit - altRepHit)
                 local effOld = max(0, min(hitCap, altBaseHit + altRepHit) - altBaseHit)
@@ -1203,11 +1433,32 @@ function Bis.Analyse(opts)
               else
                 altNet = (abase + (ahit or 0) * hitWeight) - (altRepBase + altRepHit * hitWeight)
               end
+              deltaFromTarget = targetNetForAlts - altNet
+            else
+              local tgtUnit = EstimateItemPower(targetIlvl, targetQuality)
+              local altUnit = EstimateItemPower(ailvl, aquality)
+              local needsOh = hasOh and (targetIs2H ~= isAlt2H)
+              local curOhUnit = needsOh and EstimateItemPower(ohIlvl, ohQuality) or 0
+              if tgtUnit and altUnit and (not needsOh or curOhUnit) then
+                deltaFromTarget = tgtUnit - altUnit - ((targetIs2H and hasOh) and curOhUnit or 0) + ((isAlt2H and hasOh) and curOhUnit or 0)
+              else
+                altCannotCompare = true
+              end
+              deltaEstimated = true
             end
-            deltaFromTarget = targetNetForAlts - altNet
-          else
+          elseif not targetEstimated and not aest then
             deltaFromTarget = effTargetScore - ascore
+          else
+            local tgtUnit = EstimateItemPower(targetIlvl, targetQuality)
+            local altUnit = EstimateItemPower(ailvl, aquality)
+            if tgtUnit and altUnit then
+              deltaFromTarget = tgtUnit - altUnit
+            else
+              altCannotCompare = true
+            end
+            deltaEstimated = true
           end
+
           local asrc = GetItemSourceForFaction(ait, build.faction)
           tinsert(altEntries, {
             id = aid,
@@ -1215,6 +1466,8 @@ function Bis.Analyse(opts)
             item = ait,
             score = ascore,
             deltaFromTarget = deltaFromTarget,
+            deltaEstimated = deltaEstimated,
+            cannotCompare = altCannotCompare,
             src = asrc,
             srcType = ClassifySourceType(asrc, build.anchorBandKey),
             inBag = (bagItems[aid] or 0) > 0,
@@ -1228,7 +1481,34 @@ function Bis.Analyse(opts)
 
       local status
       local reqLv = (targetItem and tonumber(targetItem.reqLv)) or (src and tonumber(src.lv)) or 0
-      local canEquipNow = (reqLv == 0) or (build.level >= reqLv)
+      local singleCanEquipNow = (reqLv == 0) or (build.level >= reqLv)
+      local pairBlocked = false
+      local pairBlockReason = nil
+      local canEquipNow = singleCanEquipNow
+      if isPairedSlot then
+        canEquipNow = paired2hSwap.pairReadyToEquip == true
+        if not canEquipNow then
+          pairBlocked = true
+          local partnerRole = (def.key == "Weapon") and "副手" or "主手"
+          local partnerItem = (def.key == "Weapon") and paired2hSwap.ohItem or paired2hSwap.mhItem
+          local partnerId = (def.key == "Weapon") and paired2hSwap.ohId or paired2hSwap.mhId
+          local partnerName = (partnerItem and partnerItem.n) or ("#" .. tostring(partnerId))
+          local partnerOwned = (def.key == "Weapon") and paired2hSwap.ohOwned or paired2hSwap.mhOwned
+          local partnerLvOk = (def.key == "Weapon") and paired2hSwap.ohLvOk or paired2hSwap.mhLvOk
+          local partnerReqLv = (def.key == "Weapon") and paired2hSwap.ohReqLv or paired2hSwap.mhReqLv
+          local parts = {}
+          if not singleCanEquipNow then
+            tinsert(parts, format("本件需 Lv.%d", reqLv))
+          end
+          if not partnerOwned then
+            tinsert(parts, format("尚缺搭配%s【%s】", partnerRole, partnerName))
+          end
+          if not partnerLvOk then
+            tinsert(parts, format("搭配%s需 Lv.%d", partnerRole, partnerReqLv))
+          end
+          pairBlockReason = tconcat(parts, "，")
+        end
+      end
       local effCurrentEst = isPairedSlot and paired2hSwap.eqEst or currentEstimated
       local effTargetEst = isPairedSlot and paired2hSwap.combEst or targetEstimated
       local scoreEstimated = effCurrentEst or effTargetEst or hitUncappedEstimate
@@ -1292,29 +1572,51 @@ function Bis.Analyse(opts)
         end
       end
 
-      local setId = targetItem and targetItem.setId and tostring(targetItem.setId) or nil
-      local spProg = setId and setProgress[setId] or nil
       local setBonusNext = nil
-      if spProg and status ~= "equipped_bis" and spProg.nextNeed then
-        local removedSameSet = 0
-        if currentId > 0 and spProg.members and spProg.members[currentId] then
-          removedSameSet = removedSameSet + 1
+      local setBonusLost = nil
+      local setBonusLostUnquantified = false
+      if hasGearData and status ~= "equipped_bis" then
+        local removedIds = {}
+        local addedIds = {}
+        if isPairedSlot then
+          if (equipped.Weapon or 0) > 0 then tinsert(removedIds, equipped.Weapon) end
+          if (paired2hSwap.mhId or 0) > 0 then tinsert(addedIds, paired2hSwap.mhId) end
+          if (paired2hSwap.ohId or 0) > 0 then tinsert(addedIds, paired2hSwap.ohId) end
+        else
+          if currentId > 0 then tinsert(removedIds, currentId) end
+          if hasReplacedOffHand and (equipped.OffHand or 0) > 0 then tinsert(removedIds, equipped.OffHand) end
+          if targetId > 0 then tinsert(addedIds, targetId) end
         end
-        if hasReplacedOffHand and (equipped.OffHand or 0) > 0 and spProg.members and spProg.members[equipped.OffHand] then
-          removedSameSet = removedSameSet + 1
+        local stTrans = EvaluateSwapSetTransition(setProgress, removedIds, addedIds, build.specData)
+        setBonusNext = stTrans.setBonusNext
+        setBonusLost = stTrans.lostText
+        if not cannotCompare and not effCurrentEst and not effTargetEst then
+          local setHitDelta = 0
+          if hitWeight > 0 and (stTrans.lostHit > 0 or stTrans.gainedHit > 0) then
+            local remItemHit = isPairedSlot and paired2hSwap.eqHit or (currentHit or 0)
+            local addItemHit = isPairedSlot and paired2hSwap.combHit or (targetHit or 0)
+            if canApplyHitCap then
+              local baseHitNoBoth = max(0, totalCurrentHit - remItemHit - stTrans.lostHit)
+              local combOldEff = max(0, min(hitCap, baseHitNoBoth + remItemHit + stTrans.lostHit) - baseHitNoBoth)
+              local combNewEff = max(0, min(hitCap, baseHitNoBoth + addItemHit + stTrans.gainedHit) - baseHitNoBoth)
+              setHitDelta = (combNewEff - combOldEff) * hitWeight - itemOnlyHitDelta
+            else
+              setHitDelta = (stTrans.gainedHit - stTrans.lostHit) * hitWeight
+              hitUncappedEstimate = true
+              scoreEstimated = true
+            end
+          end
+          deltaScore = deltaScore + (stTrans.gainedBase - stTrans.lostBase) + setHitDelta
         end
-        if isPairedSlot and def.key == "OffHand" and (equipped.Weapon or 0) > 0 and spProg.members and spProg.members[equipped.Weapon] then
-          removedSameSet = removedSameSet + 1
-        end
-        local postSwapCount = spProg.equipped - removedSameSet + 1
-        if postSwapCount > spProg.equipped and postSwapCount >= spProg.nextNeed then
-          setBonusNext = format("再拿即激活【%s】%d件套", spProg.name, spProg.nextNeed)
+        if stTrans.lostUnquantified or (stTrans.lostText and (effCurrentEst or effTargetEst)) then
+          setBonusLostUnquantified = true
+          scoreEstimated = true
         end
       end
 
       -- 非空槽（含双手拆分为主副手时被替换的主手），若已算出无实际正收益（区分不可比较与未计上限估算），统一从待提升列表排除
       local hasReplacedGear = (currentId > 0) or (isPairedSlot and (equipped.Weapon or 0) > 0)
-      local isNonPositiveUpgrade = hasGearData and hasReplacedGear and (not cannotCompare) and (not hitUncappedEstimate) and deltaScore <= 0 and not setBonusNext
+      local isNonPositiveUpgrade = hasGearData and hasReplacedGear and (not cannotCompare) and (not hitUncappedEstimate) and deltaScore <= 0 and not setBonusNext and (not setBonusLostUnquantified or deltaScore <= 0)
       local isNoUpgrade = false
       if hasReplacedGear and status ~= "equipped_bis" and status ~= "in_bag" and status ~= "in_bank" then
         if isNonPositiveUpgrade then
@@ -1333,18 +1635,43 @@ function Bis.Analyse(opts)
       if status == "empty_slot" then
         priorityScore = priorityScore + 500
         tinsert(reasons, "空槽位急需补齐")
-      elseif status == "in_bag" and canEquipNow then
-        priorityScore = priorityScore + 800
-        tinsert(reasons, "背包已有，可直接穿戴")
       elseif status == "in_bag" then
-        priorityScore = priorityScore + 120
-        tinsert(reasons, format("背包已有（Lv.%d 可穿）", reqLv))
-      elseif status == "in_bank" and canEquipNow then
-        priorityScore = priorityScore + 650
-        tinsert(reasons, "银行已有，取出即可穿戴")
+        if isPairedSlot then
+          if canEquipNow then
+            if paired2hSwap.pairBothInBag then
+              priorityScore = priorityScore + 800
+              tinsert(reasons, "背包已有整组，可直接穿戴")
+            else
+              priorityScore = priorityScore + 650
+              tinsert(reasons, "背包/银行已有整组，取出即可穿戴")
+            end
+          else
+            priorityScore = priorityScore + 120
+            tinsert(reasons, format("背包已有（整组暂不可换：%s）", pairBlockReason or "未满足条件"))
+          end
+        elseif canEquipNow then
+          priorityScore = priorityScore + 800
+          tinsert(reasons, "背包已有，可直接穿戴")
+        else
+          priorityScore = priorityScore + 120
+          tinsert(reasons, format("背包已有（Lv.%d 可穿）", reqLv))
+        end
       elseif status == "in_bank" then
-        priorityScore = priorityScore + 100
-        tinsert(reasons, format("银行已有（Lv.%d 可穿）", reqLv))
+        if isPairedSlot then
+          if canEquipNow then
+            priorityScore = priorityScore + 650
+            tinsert(reasons, "背包/银行已有整组，取出即可穿戴")
+          else
+            priorityScore = priorityScore + 100
+            tinsert(reasons, format("银行已有（整组暂不可换：%s）", pairBlockReason or "未满足条件"))
+          end
+        elseif canEquipNow then
+          priorityScore = priorityScore + 650
+          tinsert(reasons, "银行已有，取出即可穿戴")
+        else
+          priorityScore = priorityScore + 100
+          tinsert(reasons, format("银行已有（Lv.%d 可穿）", reqLv))
+        end
       elseif isNoUpgrade then
         if higherIlvlCurrent then
           tinsert(reasons, format("当前装等 %d 高于此阶段推荐 (%d)，无需换装", currentIlvl, targetIlvl))
@@ -1360,6 +1687,13 @@ function Bis.Analyse(opts)
       if setBonusNext then
         priorityScore = priorityScore + 45
         tinsert(reasons, setBonusNext)
+      end
+      if setBonusLost then
+        if setBonusLostUnquantified then
+          tinsert(reasons, format("会失去套装加成：%s（无法量化，单件分差仅供参考）", setBonusLost))
+        else
+          tinsert(reasons, format("会失去套装加成：%s（已计入净收益）", setBonusLost))
+        end
       end
 
       if cannotCompare then
@@ -1425,7 +1759,11 @@ function Bis.Analyse(opts)
         questCompleted = questCompleted,
         reqLv = reqLv,
         canEquipNow = canEquipNow,
+        pairBlocked = pairBlocked,
+        pairBlockReason = pairBlockReason,
         setBonusNext = setBonusNext,
+        setBonusLost = setBonusLost,
+        setBonusLostUnquantified = setBonusLostUnquantified,
         reasons = reasons,
       }
 
@@ -1555,14 +1893,39 @@ function Bis.Analyse(opts)
     if type(tlAll) == "table" or type(tlNone) == "table" then
       local seenId = {}
       local prevSlots = BuildEffectiveTimelineSlots(build.level)
+      local maxSeenDual = {
+        Finger = CountDualSlotGroup(prevSlots, "Finger1", "Finger2"),
+        Trinket = CountDualSlotGroup(prevSlots, "Trinket1", "Trinket2"),
+      }
       for nextLv = build.level + 1, min(60, build.level + 3) do
         local curSlots = BuildEffectiveTimelineSlots(nextLv)
+        local prevDual = {
+          Finger = CountDualSlotGroup(prevSlots, "Finger1", "Finger2"),
+          Trinket = CountDualSlotGroup(prevSlots, "Trinket1", "Trinket2"),
+        }
+        local curDual = {
+          Finger = CountDualSlotGroup(curSlots, "Finger1", "Finger2"),
+          Trinket = CountDualSlotGroup(curSlots, "Trinket1", "Trinket2"),
+        }
+        local emittedDualThisLv = { Finger = {}, Trinket = {} }
         for _, def in ipairs(SLOT_DEFS) do
           local slotKey = def.key
           local nid = tonumber(curSlots[slotKey]) or 0
           local prevId = tonumber(prevSlots[slotKey]) or 0
-          if nid > 0 and nid ~= prevId and not seenId[nid] then
+          local isNewItem = false
+          if def.altKey == "Finger" or def.altKey == "Trinket" then
+            local grp = def.altKey
+            local baseSeen = max(prevDual[grp][nid] or 0, maxSeenDual[grp][nid] or 0)
+            local alreadyEmitted = emittedDualThisLv[grp][nid] or 0
+            if nid > 0 and (curDual[grp][nid] or 0) > (baseSeen + alreadyEmitted) then
+              emittedDualThisLv[grp][nid] = alreadyEmitted + 1
+              isNewItem = true
+            end
+          elseif nid > 0 and nid ~= prevId and not seenId[nid] then
             seenId[nid] = true
+            isNewItem = true
+          end
+          if isNewItem then
             local it = getById(bisData.items, nid)
             if it then
               local src = GetItemSourceForFaction(it, build.faction)
@@ -1596,6 +1959,13 @@ function Bis.Analyse(opts)
                   chain = chain,
                 })
               end
+            end
+          end
+        end
+        for _, grp in ipairs({ "Finger", "Trinket" }) do
+          for itemId, cnt in pairs(curDual[grp]) do
+            if cnt > (maxSeenDual[grp][itemId] or 0) then
+              maxSeenDual[grp][itemId] = cnt
             end
           end
         end

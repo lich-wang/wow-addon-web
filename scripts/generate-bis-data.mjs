@@ -409,7 +409,18 @@ async function run() {
     for (const [tKey, tVal] of Object.entries(dataAll.t || {})) {
       const [specKey, faction, prof] = tKey.split('|');
       const sp = specMap[specKey];
-      if (!sp || !tVal?.l || typeof tVal.l !== 'object') continue;
+      if (!sp) continue;
+      if (!tVal?.l || typeof tVal.l !== 'object') {
+        rawTimelineCoverage.set(`${cls.key}|${specKey}|${faction}|${prof}`, {
+          levelCount: 0,
+          minLv: null,
+          maxLv: null,
+          startNonZero: 0,
+          missingLevels: Array.from({ length: 51 }, (_, i) => i + 10),
+          diffKeyCount: 0,
+        });
+        continue;
+      }
       const rawLevels = Object.keys(tVal.l)
         .map(Number)
         .filter(n => Number.isFinite(n))
@@ -422,19 +433,21 @@ async function run() {
       for (let lv = 10; lv <= 60; lv++) {
         if (!Array.isArray(tVal.l[String(lv)])) missingLevels.push(lv);
       }
+      for (const entries of Object.values(tVal.l)) {
+        for (const [, id] of entries) {
+          if (Number(id) > 0) referencedItemIds.add(Number(id));
+        }
+      }
+      const diff = encodeDiffTimeline(tVal.l);
       rawTimelineCoverage.set(`${cls.key}|${specKey}|${faction}|${prof}`, {
         levelCount: rawLevels.length,
         minLv,
         maxLv,
         startNonZero,
         missingLevels,
+        diffKeyCount: Object.keys(diff).length,
       });
-      for (const entries of Object.values(tVal.l)) {
-        for (const [, id] of entries) {
-          if (Number(id) > 0) referencedItemIds.add(Number(id));
-        }
-      }
-      sp.timeline[`${faction}|${prof}`] = encodeDiffTimeline(tVal.l);
+      sp.timeline[`${faction}|${prof}`] = diff;
     }
 
     for (const sp of Object.values(specMap)) {
@@ -642,19 +655,27 @@ async function run() {
         }
       }
       for (const faction of ['alliance', 'horde']) {
-        const cov = rawTimelineCoverage.get(`${cls.key}|${sk}|${faction}|all`);
-        if (!cov) {
-          problems.push(`${cls.key}.${sk} 缺少 ${faction} 原始 10-60 逐级时间轴`);
-        } else {
-          if (cov.missingLevels.length > 0) {
-            problems.push(`${cls.key}.${sk} (${faction}) 原始时间轴缺失等级: ${cov.missingLevels.slice(0, 5).join(',')}`);
+        for (const prof of ['all', 'none']) {
+          const tlKey = `${faction}|${prof}`;
+          const cov = rawTimelineCoverage.get(`${cls.key}|${sk}|${faction}|${prof}`);
+          const diffObj = sp.timeline?.[tlKey];
+          if (prof === 'none' && !cov && !diffObj) continue; // 省略与 all 完全相同的 none 变体
+          if (!cov) {
+            problems.push(`${cls.key}.${sk} 缺少 ${faction} (${prof}) 原始 10-60 逐级时间轴`);
+          } else {
+            if (cov.missingLevels.length > 0) {
+              problems.push(`${cls.key}.${sk} (${tlKey}) 原始时间轴缺失等级: ${cov.missingLevels.slice(0, 5).join(',')}`);
+            }
+            if (cov.startNonZero <= 0) {
+              problems.push(`${cls.key}.${sk} (${tlKey}) 起始等级(Lv.${cov.minLv ?? '?'})有效配装为空`);
+            }
+            if ((cov.diffKeyCount || 0) <= 0) {
+              problems.push(`${cls.key}.${sk} (${tlKey}) 原始差分时间轴为空`);
+            }
           }
-          if (cov.startNonZero <= 0) {
-            problems.push(`${cls.key}.${sk} (${faction}) 起始等级(Lv.${cov.minLv ?? '?'})有效配装为空`);
+          if ((prof === 'all' || diffObj !== undefined) && (!diffObj || Object.keys(diffObj).length === 0)) {
+            problems.push(`${cls.key}.${sk} (${tlKey}) 差分时间轴为空`);
           }
-        }
-        if (!sp.timeline?.[`${faction}|all`] || Object.keys(sp.timeline[`${faction}|all`]).length === 0) {
-          problems.push(`${cls.key}.${sk} (${faction}) 差分时间轴为空`);
         }
       }
     }

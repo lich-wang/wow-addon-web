@@ -329,14 +329,14 @@ export class WoWSimulatorRuntimeCore {
       getSkillInfo: (idx) => this.charState.skills[idx - 1]?.name ?? null,
       getEquippedItemId: (slot) => {
         const eq = this.charState.equipped;
-        if (!eq) return null;
-        return eq[slot] ?? eq[String(slot)] ?? null;
+        if (!eq) return undefined;
+        return eq[slot] ?? eq[String(slot)] ?? undefined;
       },
       getEquippedItemLink: (slot) => {
         const links = this.charState.equippedLinks;
         if (links && (links[slot] || links[String(slot)])) return links[slot] || links[String(slot)];
         const id = this.charState.equipped?.[slot] ?? this.charState.equipped?.[String(slot)];
-        if (!id) return null;
+        if (!id) return undefined;
         return `|cff1eff00|Hitem:${id}:0:0:0:0:0:0:0|h[物品 #${id}]|h|r`;
       },
       getBagNumSlots: (bag) => {
@@ -351,11 +351,11 @@ export class WoWSimulatorRuntimeCore {
       },
       getBagItemId: (bag, slot) => {
         const bags = this.charState.bagItems;
-        if (!bags) return null;
+        if (!bags) return undefined;
         const b = bags[bag] ?? bags[String(bag)];
-        if (Array.isArray(b)) return b[slot - 1] ?? null;
-        if (b && typeof b === 'object') return b[slot] ?? b[String(slot)] ?? null;
-        return null;
+        if (Array.isArray(b)) return b[slot - 1] ?? undefined;
+        if (b && typeof b === 'object') return b[slot] ?? b[String(slot)] ?? undefined;
+        return undefined;
       },
       getItemStats: (itemKey) => {
         const map = this.charState.itemStats;
