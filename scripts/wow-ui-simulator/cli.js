@@ -3713,8 +3713,8 @@ async function main() {
     const bisChecks = [];
     const isDefaultRepoAddon = !opts.wowDir && opts.addonDir === path.resolve('addons/WoWF');
     let bisFiles = files;
-    if (isDefaultRepoAddon && !files.some((f) => f.filename.includes('public/addons/wowf.zip'))) {
-      // 默认仓库源码目录始终用当前提交数据在内存中生成 Data.lua，避免残留的过期 public/wiki/data.lua 污染回归
+    if (isDefaultRepoAddon && !opts.strictData) {
+      // 默认仓库源码目录始终用当前提交数据在内存中生成 Data.lua，避免残留的过期 public/wiki/data.lua 或 wowf.zip 污染回归
       const dataset = await buildWoWFDataset(path.resolve('.cache'), () => ({}), null);
       normalizeWowfDatasetText(dataset);
       bisFiles = [
@@ -3810,32 +3810,40 @@ async function main() {
         if e.slotKey == "OffHand" then armsHasOffHand = true end
       end
 
-      -- 命中上限：冰法 talentHit=6, Lv60 PvE cap=16；穿戴已知10%命中装(990001)后已满上限
+      -- 命中上限：冰法 Lv60 PvE cap=16；显式传 talentHit=6 + 10%装备触发「命中已达上限」；未传或 talentHit=0 时不误报上限，未传时标注未读取实际天赋命中
       local frostData = WoWF_Data.bisGuides.classes.MAGE.specs.frost
       local frostHitCap = bis.ResolveHitCap(frostData, 60, "60")
-      local hitSlotKey, hitTargetId
       local frostCappedRes = bis.Analyse({
+        classKey = "MAGE", specObj = "冰霜", faction = "alliance", level = 60, talentHit = 6,
+        gearOverride = { hasGearData = true, equipped = { Chest = 990001 }, equippedLinks = {}, bagItems = {}, bankItems = {} }
+      })
+      local frostNoTalentRes = bis.Analyse({
         classKey = "MAGE", specObj = "冰霜", faction = "alliance", level = 60,
         gearOverride = { hasGearData = true, equipped = { Chest = 990001 }, equippedLinks = {}, bagItems = {}, bankItems = {} }
       })
-      local hitTargetIds = frostCappedRes and frostCappedRes.build and frostCappedRes.build.bisSlots or {}
-      local frostHitCappedReasons = 0
-      for _, e in ipairs(frostCappedRes and frostCappedRes.bySlot or {}) do
-        for _, r in ipairs(e.reasons or {}) do
-          if string.find(r, "命中已达上限", 1, true) then frostHitCappedReasons = frostHitCappedReasons + 1 end
+      local frostZeroTalentRes = bis.Analyse({
+        classKey = "MAGE", specObj = "冰霜", faction = "alliance", level = 60, talentHit = 0,
+        gearOverride = { hasGearData = true, equipped = { Chest = 990001 }, equippedLinks = {}, bagItems = {}, bankItems = {} }
+      })
+      local function countReason(res, needle)
+        local n = 0
+        for _, e in ipairs(res and res.bySlot or {}) do
+          for _, r in ipairs(e.reasons or {}) do
+            if string.find(r, needle, 1, true) then n = n + 1 end
+          end
         end
+        return n
       end
+      local frostHitCappedReasons = countReason(frostCappedRes, "命中已达上限")
+      local frostOmittedCap = countReason(frostNoTalentRes, "命中已达上限")
+      local frostOmittedEst = countReason(frostNoTalentRes, "未读取到角色实际天赋命中")
+      local frostZeroCap = countReason(frostZeroTalentRes, "命中已达上限")
       -- 当身上有未缓存属性装备(999888)时，含命中升级项应标注未计上限估算
       local frostUncachedRes = bis.Analyse({
-        classKey = "MAGE", specObj = "冰霜", faction = "alliance", level = 60,
+        classKey = "MAGE", specObj = "冰霜", faction = "alliance", level = 60, talentHit = 6,
         gearOverride = { hasGearData = true, equipped = { Wrist = 999888, Chest = 990003 }, equippedLinks = {}, bagItems = {}, bankItems = {} }
       })
-      local uncappedEstCount = 0
-      for _, e in ipairs(frostUncachedRes and frostUncachedRes.bySlot or {}) do
-        for _, r in ipairs(e.reasons or {}) do
-          if string.find(r, "未计上限估算", 1, true) then uncappedEstCount = uncappedEstCount + 1 end
-        end
-      end
+      local uncappedEstCount = countReason(frostUncachedRes, "未计上限估算")
 
       -- 负提升/无需换装：给胸部装上远高于20级目标的高分未知/已知装(990004)，验证不进入 recommendations 且 noUpgradeCount >= 1
       local noUpgRes = bis.Analyse({
@@ -3867,7 +3875,7 @@ async function main() {
       -- 单/双手武器备选命中基线：毁灭术 50 级（单手目标 11784, 含双手备选 20536）；cap=4，Wrist(2命中)+OH(3命中)=5：
       -- 1H 备选(11784) 保留 OH 基线=5 >= cap(4) -> 命中增量 0；2H 备选(20536) 卸下 OH 基线=2 < cap(4) -> 命中增量 > 0
       local lockCapExact = bis.Analyse({
-        classKey = "WARLOCK", specObj = "毁灭", faction = "alliance", level = 50, band = "50",
+        classKey = "WARLOCK", specObj = "毁灭", faction = "alliance", level = 50, band = "50", talentHit = 0,
         gearOverride = { hasGearData = true, equipped = { Wrist = 990009, OffHand = 990008 }, equippedLinks = {}, bagItems = {}, bankItems = {} }
       })
       local alt1hExact, alt2hExact, alt2hNetDiff
@@ -3909,7 +3917,7 @@ async function main() {
       })
       local armsStrongOhRes = bis.Analyse({
         classKey = "WARRIOR", specObj = "武器", faction = "alliance", level = 60,
-        gearOverride = { hasGearData = true, equipped = { Weapon = 990005, OffHand = 990010, Back = 990011, Neck = 990012 }, equippedLinks = {}, bagItems = {}, bankItems = {} }
+        gearOverride = { hasGearData = true, equipped = { Weapon = 990005, OffHand = 990010, Back = 990011, Neck = 990012 }, equippedLinks = {}, bagItems = { [22150] = 1 }, bankItems = {} }
       })
       local armsUnknownEstRes = bis.Analyse({
         classKey = "WARRIOR", specObj = "武器", faction = "alliance", level = 60,
@@ -3917,14 +3925,17 @@ async function main() {
       })
       _G.GetItemInfo = origGetItemInfo
       local armsWeakDelta, armsStrongDelta, armsUnknownCannotCompare, armsUnknownBagStatus
-      local cloakHigherIlvl, neckNoUpgrade, neckInRec = false, false, false
+      local cloakHigherIlvl, neckNoUpgrade, neckBagStatus, neckInRec = false, false, "", false
       for _, e in ipairs(armsWeakOhRes and armsWeakOhRes.bySlot or {}) do
         if e.slotKey == "Weapon" then armsWeakDelta = e.deltaScore end
       end
       for _, e in ipairs(armsStrongOhRes and armsStrongOhRes.bySlot or {}) do
         if e.slotKey == "Weapon" then armsStrongDelta = e.deltaScore end
         if e.slotKey == "Back" then cloakHigherIlvl = e.higherIlvlCurrent end
-        if e.slotKey == "Neck" then neckNoUpgrade = e.noUpgrade end
+        if e.slotKey == "Neck" then
+          neckNoUpgrade = e.noUpgrade
+          neckBagStatus = e.status
+        end
       end
       for _, r in ipairs(armsStrongOhRes and armsStrongOhRes.recommendations or {}) do
         if r.slotKey == "Neck" then neckInRec = true end
@@ -3943,6 +3954,46 @@ async function main() {
       local bagDowngradeInRec = false
       for _, r in ipairs(bagDowngradeRes and bagDowngradeRes.recommendations or {}) do
         if r.slotKey == "Head" then bagDowngradeInRec = true end
+      end
+
+      -- 来源分类(狂怒战60-pvp筛选应包含272693军衔主手, 武器战20级副本筛选应排除285331野外掉落)、2H换1H+OH整组推荐(11750->13964+18316)、同套装替换不虚增激活件数
+      local furyPvpRes = bis.Analyse({ classKey = "WARRIOR", specObj = "狂怒", faction = "alliance", level = 60, band = "60-pvp", sourceFilter = "pvp", gearOverride = { hasGearData = false, equipped = {}, bagItems = {}, bankItems = {} } })
+      local furyHas272693 = false
+      for _, e in ipairs(furyPvpRes and furyPvpRes.bySlot or {}) do
+        if e.targetId == 272693 and e.srcType == "pvp" then furyHas272693 = true end
+      end
+      local armsDungRes = bis.Analyse({ classKey = "WARRIOR", specObj = "武器", faction = "alliance", level = 20, band = "20", sourceFilter = "dungeon", gearOverride = { hasGearData = false, equipped = {}, bagItems = {}, bankItems = {} } })
+      local armsAll20Res = bis.Analyse({ classKey = "WARRIOR", specObj = "武器", faction = "alliance", level = 20, band = "20", sourceFilter = "all", gearOverride = { hasGearData = false, equipped = {}, bagItems = {}, bankItems = {} } })
+      local armsDungHas285331, neckSrcType = false, ""
+      for _, e in ipairs(armsDungRes and armsDungRes.bySlot or {}) do
+        if e.targetId == 285331 then armsDungHas285331 = true end
+      end
+      for _, e in ipairs(armsAll20Res and armsAll20Res.bySlot or {}) do
+        if e.targetId == 285331 then neckSrcType = e.srcType or "" end
+      end
+      local pairRes = bis.Analyse({
+        classKey = "MAGE", specObj = "奥术", faction = "alliance", level = 60,
+        gearOverride = { hasGearData = true, equipped = { Weapon = 11750 }, equippedLinks = {}, bagItems = {}, bankItems = {} }
+      })
+      local pairWInRec, pairOhInRec, pairWDelta, pairHasDep = false, false, 0, false
+      for _, r in ipairs(pairRes and pairRes.recommendations or {}) do
+        if r.slotKey == "Weapon" then
+          pairWInRec = true
+          pairWDelta = r.deltaScore or 0
+          for _, txt in ipairs(r.reasons or {}) do
+            if string.find(txt, "需搭配副手", 1, true) then pairHasDep = true end
+          end
+        elseif r.slotKey == "OffHand" then
+          pairOhInRec = true
+        end
+      end
+      local sameSetRes = bis.Analyse({
+        classKey = "MAGE", specObj = "奥术", faction = "alliance", level = 60,
+        gearOverride = { hasGearData = true, equipped = { Wrist = 226907 }, equippedLinks = {}, bagItems = {}, bankItems = {} }
+      })
+      local wristSetBonus
+      for _, e in ipairs(sameSetRes and sameSetRes.bySlot or {}) do
+        if e.slotKey == "Wrist" then wristSetBonus = e.setBonusNext end
       end
 
       -- 联盟奥法 9 级共用 Lv.10 边界：当前已展示 263937，upcoming 不再重复预告 263937 且仍预告 1928
@@ -3980,6 +4031,7 @@ async function main() {
         tostring(frostHitCap or 0),
         tostring(frostHitCappedReasons),
         tostring(uncappedEstCount),
+        tostring(frostOmittedCap == 0 and frostOmittedEst > 0 and frostZeroCap == 0),
         tostring(noUpgRes and noUpgRes.summary.noUpgradeCount or 0),
         tostring(chestInRec),
         tostring(hasBadSignFmt),
@@ -3989,18 +4041,21 @@ async function main() {
         tostring(enchHas249397),
         tostring(allHas249397),
         tostring(hitDiff1h == 0 and hitDiff2h > 0 and (alt2hNetDiff or 0) > 25),
-        tostring(armsWeakDelta ~= nil and armsStrongDelta ~= nil and armsWeakDelta < 0 and armsStrongDelta < armsWeakDelta and math.abs((armsWeakDelta - armsStrongDelta) - (60 * 1.18 - 20 * 0.92)) < 0.1),
+        tostring(armsWeakDelta ~= nil and armsStrongDelta ~= nil and math.abs(armsWeakDelta - (-19.58)) < 0.05 and math.abs(armsStrongDelta - (-71.98)) < 0.05),
         tostring(armsUnknownCannotCompare == true and armsUnknownBagStatus == "in_bag"),
-        tostring(not cloakHigherIlvl and neckNoUpgrade and not neckInRec and not bagDowngradeInRec),
+        tostring(not cloakHigherIlvl and neckBagStatus == "in_bag" and not neckInRec and not bagDowngradeInRec),
         tostring(arcLv9Res and arcLv9Res.build.bisSlots.Weapon == 263937 and not upHas263937 and upHas1928),
+        tostring(furyHas272693 and not armsDungHas285331 and neckSrcType == "other"),
+        tostring(pairWInRec and pairOhInRec and pairWDelta > 20 and pairHasDep and wristSetBonus == nil),
       }, "|"))
     `, 'bis-engine-assertions.lua');
     const emittedBis = mageRt.takeEmittedStrings();
     const [
       spArc, spFire, spFrost, ohStatus, armsHasOh, armsEmpty,
       sEle, sEnh, sRest, dCat, dBear,
-      frostCap, hitCappedCnt, uncappedCnt, noUpgCnt, headInRec, badSignFmt, bankUpdClosed, bankKeptClosed,
+      frostCap, hitCappedCnt, uncappedCnt, talentHitGuardOk, noUpgCnt, headInRec, badSignFmt, bankUpdClosed, bankKeptClosed,
       noEnch249397, ench249397, all249397, weaponAltHitOk, arms2hEstOk, arms2hCannotCompareOk, estUpgradeFilterOk, lv9BoundaryOk,
+      srcClassifyOk, pairSwapSetOk,
     ] = (emittedBis[0] || '').split('|');
     bisChecks.push(['法师三专精映射正确', spArc === 'arcane' && spFire === 'fire' && spFrost === 'frost']);
     bisChecks.push(['持双手杖时不把副手标为红框空槽', ohStatus === 'upgrade']);
@@ -4008,8 +4063,8 @@ async function main() {
       sEle === 'elemental' && sEnh === 'enhancement' && sRest === 'restoration' && dCat === 'feral-cat' && dBear === 'feral-bear']);
     bisChecks.push(['双手武器目标职业(武器战)不含OffHand且空槽<=15',
       armsHasOh === 'false' && Number(armsEmpty) >= 0 && Number(armsEmpty) <= 15]);
-    bisChecks.push(['冰法命中上限为16且满命中触发上限提示与未缓存估算提示',
-      Number(frostCap) === 16 && Number(hitCappedCnt) > 0 && Number(uncappedCnt) > 0]);
+    bisChecks.push(['冰法命中上限为16、传天赋命中触发上限提示且未传/零天赋不误报',
+      Number(frostCap) === 16 && Number(hitCappedCnt) > 0 && Number(uncappedCnt) > 0 && talentHitGuardOk === 'true']);
     bisChecks.push(['负提升槽位计入noUpgradeCount并排除推荐且无+-格式',
       Number(noUpgCnt) >= 1 && headInRec === 'false' && badSignFmt === 'false']);
     bisChecks.push(['银行关闭时HarvestBank保留现有缓存',
@@ -4017,21 +4072,40 @@ async function main() {
     bisChecks.push(['仅限制作者装备(249397)按专业限制过滤与放行',
       noEnch249397 === 'false' && ench249397 === 'true' && all249397 === 'true']);
     bisChecks.push(['单/双手武器备选分别按替换后命中基线与整套净收益折算', weaponAltHitOk === 'true']);
-    bisChecks.push(['双手估算换装不加倍目标分、计入弱/强副手准确差值并标记未知装等无法比较',
+    bisChecks.push(['双手估算换装精确验证弱/强副手绝对分差(-19.58/-71.98)与未知装等无法比较',
       arms2hEstOk === 'true' && arms2hCannotCompareOk === 'true']);
-    bisChecks.push(['区分装等与估算分、排除非正估算及包内负收益推荐', estUpgradeFilterOk === 'true']);
+    bisChecks.push(['区分装等与估算分、排除包内非正估算与负收益推荐', estUpgradeFilterOk === 'true']);
     bisChecks.push(['9级自动档位与upcoming共用10级下界不重复预告263937', lv9BoundaryOk === 'true']);
+    bisChecks.push(['军衔商人与野外zone掉落来源分类准确', srcClassifyOk === 'true']);
+    bisChecks.push(['双手换1H+OH整组推荐且同套装替换不虚增件数', pairSwapSetOk === 'true']);
 
-    // 银行打开并写入 -1 银行槽后触发 PLAYERBANKSLOTS_CHANGED 应更新缓存
+    // 银行打开并写入 -1 银行槽后触发 PLAYERBANKSLOTS_CHANGED 应更新缓存，同时验证两个新物品与旧缓存淘汰
     mageRt.charState.bagItems[-1] = { 1: 18316, 2: 20682, _numSlots: 24 };
     mageRt.callLuaGlobal('__WOW_DISPATCH_EVENT__', 'PLAYERBANKSLOTS_CHANGED');
     mageRt.execLua(`
       local charKey = tostring((_G.UnitName and _G.UnitName("player")) or "player") .. "@" .. tostring((_G.GetRealmName and _G.GetRealmName()) or "Realm")
       local c = WoWFDB and WoWFDB.bisBankCache and WoWFDB.bisBankCache[charKey] or {}
-      __WOW_BRIDGE__:emitString(tostring(c["18316"] == true) .. "|" .. tostring(c["226935"] == true))
+      __WOW_BRIDGE__:emitString(tostring(c["18316"] == true) .. "|" .. tostring(c["20682"] == true) .. "|" .. tostring(c["226935"] == true))
     `, 'bis-bank-open-check.lua');
-    const [bankHasNew, bankDropOld] = (mageRt.takeEmittedStrings()[0] || '').split('|');
-    bisChecks.push(['银行窗口事件更新bisBankCache', bankHasNew === 'true' && bankDropOld === 'false']);
+    const [bankHas18316, bankHas20682, bankDropOld] = (mageRt.takeEmittedStrings()[0] || '').split('|');
+    bisChecks.push(['银行窗口事件更新bisBankCache且保留双新物品并淘汰旧缓存',
+      bankHas18316 === 'true' && bankHas20682 === 'true' && bankDropOld === 'false']);
+
+    // 展开肩部(226936)备选验证负差备选(19050)显示「比首选多」
+    mageRt.runSlashCommand('/wowf bis');
+    const expSnapBefore = mageRt.getSnapshot();
+    const shoulderCardFrame = Object.values(expSnapBefore.frames).find((f) =>
+      (f.fontStrings || []).some((fsId) => stripWoWFormatting(expSnapBefore.fontStrings[fsId]?.text || '').includes('[肩部]'))
+    );
+    const expShoulderBtn = shoulderCardFrame && Object.values(expSnapBefore.frames).find(
+      (f) => f.frameType === 'Button' && f.parentId === shoulderCardFrame.id && stripWoWFormatting(f.text).includes('展开')
+    );
+    if (expShoulderBtn) {
+      mageRt.triggerFrameScript(expShoulderBtn.id, 'OnClick', 'LeftButton');
+    }
+    const expCardShoulder = summarizeCards(mageRt.getSnapshot()).find((c) => c.title.includes('[肩部]'));
+    bisChecks.push(['高于首选的备选显示比首选多',
+      Boolean(expShoulderBtn) && Boolean(expCardShoulder) && expCardShoulder.body.includes('比首选多')]);
 
     // 精确按文本点击下拉框切换到「按部位全览」「按副本/来源聚合」与「60 级 PvP 配装」
     const clickToolbarDropdown = (btnMatch, itemMatch) => {
@@ -4105,13 +4179,41 @@ async function main() {
     webRt.runSlashCommand('/wowf bis');
     const webOvSnap = webRt.getSnapshot();
     const webOvCards = summarizeCards(webOvSnap);
+    const webOvBtns = Object.values(webOvSnap.frames)
+      .filter((f) => f.frameType === 'Button' && isFrameTreeShown(f, webOvSnap.frames))
+      .map((f) => stripWoWFormatting(f.text));
     const webOvHeader = webOvCards.find((c) => c.title.includes('[BiS配装]'));
-    bisChecks.push(['_ApplyWebOverrides切换火焰60PvP与视图成功',
+    bisChecks.push(['_ApplyWebOverrides切换火焰60PvP与按部位全览视图成功',
       webOvSnap.luaErrors.length === 0
       && Boolean(webOvHeader)
       && webOvHeader.title.includes('火焰')
-      && (webOvHeader.body.includes('60 PvP') || webOvHeader.body.includes('60 级 PvP'))]);
+      && (webOvHeader.body.includes('60 PvP') || webOvHeader.body.includes('60 级 PvP'))
+      && webOvBtns.some((t) => t.includes('视图: 按部位全览'))
+      && !webOvCards.some((c) => /^#\d+ /.test(c.title))
+      && webOvCards.some((c) => c.title.includes('[武器]') && c.title.includes('精锐大元帅'))
+      && !webOvCards.some((c) => c.title.includes('[头部]'))]);
     webRt.destroy();
+
+    // 3. 首页摘要不误报「全部毕业」（16/17毕业且包内负收益饰品被排除）
+    const almostDoneRt = new WoWSimulatorRuntime({
+      level: 60,
+      classKey: 'MAGE',
+      raceKey: '人类',
+      faction: 'Alliance',
+      skills: [{ name: '技能', rank: 1, maxRank: 1 }, { name: '裁缝', rank: 300, maxRank: 300 }],
+      equipped: {
+        1: 226935, 2: 22403, 3: 226936, 15: 272411, 5: 14152, 9: 226929,
+        10: 226930, 6: 18405, 7: 226933, 8: 226931, 11: 272406, 12: 20682,
+        13: 272438, 14: 18468, 16: 13964, 17: 18316, 18: 13938,
+      },
+      bagItems: { 0: [13968] },
+    });
+    almostDoneRt.loadAddon(addonName, bisFiles);
+    almostDoneRt.runSlashCommand('/wowf');
+    const almostCard = summarizeCards(almostDoneRt.getSnapshot()).find((c) => c.title.includes('BiS 配装与下一步推荐'));
+    bisChecks.push(['16/17毕业且包内负收益被排除时不误报全部毕业',
+      Boolean(almostCard) && !almostCard.body.includes('已全部毕业') && almostCard.body.includes('无需换装')]);
+    almostDoneRt.destroy();
 
     const bisFailed = bisChecks.filter(([, ok]) => !ok);
     if (bisFailed.length > 0) {

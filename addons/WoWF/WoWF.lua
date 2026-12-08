@@ -4921,10 +4921,10 @@ local function RenderTabSmartMatch()
         table.insert(bisLines, string.format("  %d. [%s] %s %s%s", i, r.slotZh, itemLink, tag, srcHint))
       end
       if #topRecs == 0 then
-        if (s.noUpgradeCount or 0) > 0 and (s.bisCount or 0) < (s.totalSlots or 0) then
-          table.insert(bisLines, "|cff00ffcc当前已有装备评分均不低于本档位推荐，无需换装！|r")
-        else
+        if (s.totalSlots or 0) > 0 and (s.bisCount or 0) >= (s.totalSlots or 0) then
           table.insert(bisLines, "|cff00ff00当前档位目标装备已全部毕业！|r")
+        else
+          table.insert(bisLines, "|cff00ffcc当前已有装备评分均不低于本档位推荐，无需换装！|r")
         end
       elseif #(bisRes.dungeonRanks or {}) > 0 then
         local drParts = {}
@@ -7656,9 +7656,15 @@ local function BuildBisSlotCard(list, entry, rankNum, build, hasGearData)
     table.insert(lines, "|cff71d5ff--- 同部位平替备选（按当前天赋评分排序）---|r")
     for _, alt in ipairs(otherAlts) do
       local altLink = FormatBisItemName(alt.id, alt.item)
-      local diffStr = (alt.deltaFromTarget and alt.deltaFromTarget > 0.05)
-        and string.format("|cffaaaaaa(比首选少 %.1f分)|r", alt.deltaFromTarget)
-        or "|cff00ffcc(评分持平)|r"
+      local diffStr
+      local diffVal = tonumber(alt.deltaFromTarget) or 0
+      if diffVal > 0.05 then
+        diffStr = string.format("|cffaaaaaa(比首选少 %.1f分)|r", diffVal)
+      elseif diffVal < -0.05 then
+        diffStr = string.format("|cff00ff00(比首选多 %.1f分)|r", -diffVal)
+      else
+        diffStr = "|cff00ffcc(评分持平)|r"
+      end
       local ownedTag = alt.inBag and " |cff00ffcc[包内]|r" or (alt.inBank and " |cff00ffcc[银行]|r" or "")
       local altSrc = (alt.src and alt.src.s and alt.src.s ~= "") and (" — " .. alt.src.s) or ""
       local altStats = (alt.item and alt.item.statStr and alt.item.statStr ~= "") and (" |cffb8c8d8(" .. alt.item.statStr .. ")|r") or ""

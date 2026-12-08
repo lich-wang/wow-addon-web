@@ -627,8 +627,18 @@ async function run() {
         problems.push(`${cls.key}.${sk} 缺少属性权重`);
       }
       for (const bk of requiredBands) {
-        if (!sp.bands?.[bk]?.['alliance|all']?.bis || !sp.bands?.[bk]?.['horde|all']?.bis) {
+        const bandObj = sp.bands?.[bk];
+        if (!bandObj?.['alliance|all']?.bis || !bandObj?.['horde|all']?.bis) {
           problems.push(`${cls.key}.${sk} 缺少档位 ${bk} 的阵营配装`);
+          continue;
+        }
+        for (const variantKey of ['alliance|all', 'horde|all', 'alliance|none', 'horde|none']) {
+          const v = bandObj[variantKey];
+          if (!v && variantKey.endsWith('|none')) continue; // 省略与 all 完全相同的 none 变体
+          const bisVals = Object.values(v?.bis || {}).filter(id => Number(id) > 0);
+          if (bisVals.length === 0) {
+            problems.push(`${cls.key}.${sk} 档位 ${bk} (${variantKey}) 有效目标装备为空`);
+          }
         }
       }
       for (const faction of ['alliance', 'horde']) {
