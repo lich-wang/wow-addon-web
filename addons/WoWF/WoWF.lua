@@ -4889,9 +4889,12 @@ local function RenderTabSmartMatch()
           b.bandLabel or "", s.bisCount or 0, s.totalSlots or 0, s.ownedBagCount or 0, s.upgradeCount or 0
         ))
       else
+        local previewDesc = bisRes.crossClassPreview
+          and "当前预览其他职业，已切换无装备预览模式，展示核心毕业目标"
+          or "网页预览/无装备数据，展示核心毕业目标"
         table.insert(bisLines, string.format(
-          "|cff00ffcc方案:|r %s (%s)  ·  |cff99e6ff网页预览/无装备数据，展示核心毕业目标|r",
-          b.bandLabel or "", b.profLabel or ""
+          "|cff00ffcc方案:|r %s (%s)  ·  |cff99e6ff%s|r",
+          b.bandLabel or "", b.profLabel or "", previewDesc
         ))
       end
       if s.weightsText and s.weightsText ~= "" then
@@ -4905,17 +4908,23 @@ local function RenderTabSmartMatch()
         local cmpSuffix = r.cannotCompare and "·无法比较" or ""
         if r.status == "in_bag" then
           tag = r.canEquipNow and string.format("|cff00ffcc(背包可穿%s)|r", cmpSuffix)
-            or string.format("|cff00ffcc(背包·Lv.%d%s)|r", r.reqLv or 1, cmpSuffix)
+            or (r.pairBlocked and string.format("|cff00ffcc(背包·待配齐%s)|r", cmpSuffix)
+            or string.format("|cff00ffcc(背包·Lv.%d%s)|r", r.reqLv or 1, cmpSuffix))
         elseif r.status == "in_bank" then
-          tag = string.format("|cff00ffcc(银行已有%s)|r", cmpSuffix)
+          tag = r.pairBlocked and string.format("|cff00ffcc(银行·待配齐%s)|r", cmpSuffix)
+            or string.format("|cff00ffcc(银行已有%s)|r", cmpSuffix)
         elseif r.status == "empty_slot" then
           tag = "|cffff5555(空槽补齐)|r"
         elseif bisRes.hasGearData then
           tag = r.cannotCompare and "|cffaaaaaa(无法比较)|r"
             or (r.higherIlvlCurrent and "|cffaaaaaa(当前装等更高)|r"
-            or string.format("|cffffd100(%s%+.1f分)|r", r.scoreEstimated and "预计 " or "", r.deltaScore or 0))
+            or (r.setBonusLostUnquantified and string.format("|cffffa500(单件分差 %+.1f分·失套装)|r", r.deltaScore or 0)
+            or (r.weaponStatsOnly and string.format("|cffffd100(仅比较附加属性 %+.1f分)|r", r.deltaScore or 0)
+            or string.format("|cffffd100(%s%+.1f分)|r", r.scoreEstimated and "预计 " or "", r.deltaScore or 0))))
         else
-          tag = string.format("|cff71d5ff(评分 %.1f)|r", r.targetScore or 0)
+          tag = r.weaponStatsOnly
+            and string.format("|cff71d5ff(仅比较附加属性·评分 %.1f)|r", r.targetScore or 0)
+            or string.format("|cff71d5ff(评分 %.1f)|r", r.targetScore or 0)
         end
         local srcHint = (r.src and r.src.s and r.src.s ~= "") and (" — " .. r.src.s) or ""
         table.insert(bisLines, string.format("  %d. [%s] %s %s%s", i, r.slotZh, itemLink, tag, srcHint))
@@ -7556,6 +7565,7 @@ local function FormatBisQuestAndNpc(chain, fallbackLevel, faction, itemId)
     x = last.x,
     y = last.y,
     steps = steps,
+    _preserveCuratedChain = true,
   }
   if not hasZeroIdStep then
     local qLink, qTree = FormatQuestWithSteps(qObj, fallbackLevel, last.zone, "      ", true, "bis_" .. tostring(itemId or last.id))
@@ -7637,15 +7647,23 @@ local function FormatBisStatusTag(entry, hasGearData)
       return "|cffaaaaaa[无法比较]|r"
     elseif entry.higherIlvlCurrent then
       return "|cffaaaaaa[当前装等更高]|r"
-    elseif entry.noUpgrade then
-      return string.format("|cffaaaaaa[无需换装 %+.1f分]|r", entry.deltaScore or 0)
     elseif entry.setBonusLostUnquantified then
       return string.format("|cffffa500[单件 %+.1f分·失套装]|r", entry.deltaScore or 0)
+    elseif entry.noUpgrade then
+      if entry.weaponStatsOnly then
+        return string.format("|cffaaaaaa[仅比较附加属性 %+.1f分]|r", entry.deltaScore or 0)
+      end
+      return string.format("|cffaaaaaa[无需换装 %+.1f分]|r", entry.deltaScore or 0)
+    elseif entry.weaponStatsOnly then
+      return string.format("|cffffd100[仅比较附加属性 %+.1f分]|r", entry.deltaScore or 0)
     elseif entry.scoreEstimated then
       return string.format("|cffffd100[预计 %+.1f分]|r", entry.deltaScore or 0)
     else
       return string.format("|cffffd100[%+.1f分]|r", entry.deltaScore or 0)
     end
+  end
+  if entry.weaponStatsOnly then
+    return string.format("|cff71d5ff[仅比较附加属性·评分 %.1f]|r", entry.targetScore or 0)
   end
   return string.format("|cff71d5ff[评分 %.1f]|r", entry.targetScore or 0)
 end
@@ -7720,7 +7738,7 @@ local function BuildBisSlotCard(list, entry, rankNum, build, hasGearData)
         diffStr = "|cffaaaaaa(无法比较)|r"
       else
         local diffVal = tonumber(alt.deltaFromTarget) or 0
-        local estPrefix = alt.deltaEstimated and "估算" or ""
+        local estPrefix = alt.deltaEstimated and "估算" or (alt.weaponStatsOnly and "仅比较附加属性·" or "")
         if diffVal > 0.05 then
           diffStr = string.format("|cffaaaaaa(%s比首选少 %.1f分)|r", estPrefix, diffVal)
         elseif diffVal < -0.05 then
@@ -7817,7 +7835,11 @@ local function RenderTabBisGuideImpl()
       s.bisCount or 0, s.totalSlots or 0, s.ownedBagCount or 0, s.upgradeCount or 0, noUpTag, emptyTag
     ))
   else
-    table.insert(overviewLines, "|cff99e6ff装备扫描:|r 当前未检测到角色穿戴装备（或正处于网页百科预览），已按专精权重排列完整目标装备。")
+    if res.crossClassPreview then
+      table.insert(overviewLines, "|cff99e6ff装备扫描:|r 当前正在预览其他职业（非当前登录角色），已切换为无装备预览模式，展示完整目标装备。")
+    else
+      table.insert(overviewLines, "|cff99e6ff装备扫描:|r 当前未检测到角色穿戴装备（或正处于网页百科预览），已按专精权重排列完整目标装备。")
+    end
   end
   if s.weightsText and s.weightsText ~= "" then
     table.insert(overviewLines, "|cff71d5ff属性优先级:|r " .. s.weightsText)

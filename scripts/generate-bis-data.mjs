@@ -417,6 +417,7 @@ async function run() {
           maxLv: null,
           startNonZero: 0,
           missingLevels: Array.from({ length: 51 }, (_, i) => i + 10),
+          emptyLevels: [],
           diffKeyCount: 0,
         });
         continue;
@@ -430,8 +431,16 @@ async function run() {
       const startMap = minLv != null ? parseLevelEntries(tVal.l[String(minLv)]) : {};
       const startNonZero = Object.values(startMap).filter(id => id > 0).length;
       const missingLevels = [];
+      const emptyLevels = [];
       for (let lv = 10; lv <= 60; lv++) {
-        if (!Array.isArray(tVal.l[String(lv)])) missingLevels.push(lv);
+        const rawEntry = tVal.l[String(lv)];
+        if (!Array.isArray(rawEntry)) {
+          missingLevels.push(lv);
+        } else {
+          const lvMap = parseLevelEntries(rawEntry);
+          const nonZero = Object.values(lvMap).filter(id => id > 0).length;
+          if (nonZero <= 0) emptyLevels.push(lv);
+        }
       }
       for (const entries of Object.values(tVal.l)) {
         for (const [, id] of entries) {
@@ -445,6 +454,7 @@ async function run() {
         maxLv,
         startNonZero,
         missingLevels,
+        emptyLevels,
         diffKeyCount: Object.keys(diff).length,
       });
       sp.timeline[`${faction}|${prof}`] = diff;
@@ -665,6 +675,9 @@ async function run() {
           } else {
             if (cov.missingLevels.length > 0) {
               problems.push(`${cls.key}.${sk} (${tlKey}) 原始时间轴缺失等级: ${cov.missingLevels.slice(0, 5).join(',')}`);
+            }
+            if ((cov.emptyLevels || []).length > 0) {
+              problems.push(`${cls.key}.${sk} (${tlKey}) 原始时间轴存在空目标等级: ${cov.emptyLevels.slice(0, 5).join(',')}`);
             }
             if (cov.startNonZero <= 0) {
               problems.push(`${cls.key}.${sk} (${tlKey}) 起始等级(Lv.${cov.minLv ?? '?'})有效配装为空`);
