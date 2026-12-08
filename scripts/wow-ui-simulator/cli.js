@@ -3870,12 +3870,12 @@ async function main() {
         classKey = "WARLOCK", specObj = "毁灭", faction = "alliance", level = 50, band = "50",
         gearOverride = { hasGearData = true, equipped = { Wrist = 990009, OffHand = 990008 }, equippedLinks = {}, bagItems = {}, bankItems = {} }
       })
-      local alt1hExact, alt2hExact
+      local alt1hExact, alt2hExact, alt2hNetDiff
       for _, e in ipairs(lockCapExact and lockCapExact.bySlot or {}) do
         if e.slotKey == "Weapon" then
           for _, alt in ipairs(e.alts or {}) do
             if alt.id == 11784 then alt1hExact = alt.score end
-            if alt.id == 20536 then alt2hExact = alt.score end
+            if alt.id == 20536 then alt2hExact = alt.score; alt2hNetDiff = alt.deltaFromTarget end
           end
         end
       end
@@ -3884,32 +3884,65 @@ async function main() {
       local hitDiff1h = alt1hExact and (alt1hExact - base1hExact) or -1
       local hitDiff2h = alt2hExact and (alt2hExact - alt20536Base) or -1
 
-      -- 双手武器估算比较计入被卸下的副手 & 无 ilvl 时标记 cannotCompare
+      -- 双手武器估算比较：固定主手(64紫=75.52)与目标(18538=74.34)，分别配弱副手(20绿=18.40)与强副手(60紫=70.80)，验证副手实际分参与比较且不加倍双手目标分；未知装等标记 cannotCompare
       local origGetItemInfo = _G.GetItemInfo
       _G.GetItemInfo = function(item)
         local sid = tostring(item or "")
-        if string.find(sid, "990005", 1, true) or string.find(sid, "990006", 1, true) then
-          return "测试紫装", "|cffa335ee|Hitem:990005:0:0:0:0:0:0:0|h[测试紫装]|h|r", 4, 63, 60, "武器", "单手", 1, "", 134400, 100
+        if string.find(sid, "990005", 1, true) then
+          return "主手64紫", "|cffa335ee|Hitem:990005:0:0:0:0:0:0:0|h[主手64紫]|h|r", 4, 64, 60, "武器", "单手", 1, "", 134400, 100
+        elseif string.find(sid, "990006", 1, true) then
+          return "弱副手20绿", "|cff1eff00|Hitem:990006:0:0:0:0:0:0:0|h[弱副手20绿]|h|r", 2, 20, 1, "护甲", "副手", 1, "", 134400, 100
+        elseif string.find(sid, "990010", 1, true) then
+          return "强副手60紫", "|cffa335ee|Hitem:990010:0:0:0:0:0:0:0|h[强副手60紫]|h|r", 4, 60, 60, "护甲", "副手", 1, "", 134400, 100
+        elseif string.find(sid, "990011", 1, true) then
+          return "披风62紫", "|cffa335ee|Hitem:990011:0:0:0:0:0:0:0|h[披风62紫]|h|r", 4, 62, 60, "护甲", "披风", 1, "", 134400, 100
+        elseif string.find(sid, "990012", 1, true) then
+          return "项链64蓝", "|cff0070dd|Hitem:990012:0:0:0:0:0:0:0|h[项链64蓝]|h|r", 3, 64, 60, "护甲", "颈部", 1, "", 134400, 100
         elseif string.find(sid, "990007", 1, true) then
           return "未知装等副手", "|cff1eff00|Hitem:990007:0:0:0:0:0:0:0|h[未知装等副手]|h|r", 2, 0, 1, "护甲", "副手", 1, "", 134400, 100
         end
         return origGetItemInfo(item)
       end
-      local armsSameEstRes = bis.Analyse({
+      local armsWeakOhRes = bis.Analyse({
         classKey = "WARRIOR", specObj = "武器", faction = "alliance", level = 60,
         gearOverride = { hasGearData = true, equipped = { Weapon = 990005, OffHand = 990006 }, equippedLinks = {}, bagItems = {}, bankItems = {} }
       })
+      local armsStrongOhRes = bis.Analyse({
+        classKey = "WARRIOR", specObj = "武器", faction = "alliance", level = 60,
+        gearOverride = { hasGearData = true, equipped = { Weapon = 990005, OffHand = 990010, Back = 990011, Neck = 990012 }, equippedLinks = {}, bagItems = {}, bankItems = {} }
+      })
       local armsUnknownEstRes = bis.Analyse({
         classKey = "WARRIOR", specObj = "武器", faction = "alliance", level = 60,
-        gearOverride = { hasGearData = true, equipped = { Weapon = 990005, OffHand = 990007 }, equippedLinks = {}, bagItems = {}, bankItems = {} }
+        gearOverride = { hasGearData = true, equipped = { Weapon = 990005, OffHand = 990007 }, equippedLinks = {}, bagItems = { [18538] = 1 }, bankItems = {} }
       })
       _G.GetItemInfo = origGetItemInfo
-      local armsSameDelta, armsUnknownCannotCompare
-      for _, e in ipairs(armsSameEstRes and armsSameEstRes.bySlot or {}) do
-        if e.slotKey == "Weapon" then armsSameDelta = e.deltaScore end
+      local armsWeakDelta, armsStrongDelta, armsUnknownCannotCompare, armsUnknownBagStatus
+      local cloakHigherIlvl, neckNoUpgrade, neckInRec = false, false, false
+      for _, e in ipairs(armsWeakOhRes and armsWeakOhRes.bySlot or {}) do
+        if e.slotKey == "Weapon" then armsWeakDelta = e.deltaScore end
+      end
+      for _, e in ipairs(armsStrongOhRes and armsStrongOhRes.bySlot or {}) do
+        if e.slotKey == "Weapon" then armsStrongDelta = e.deltaScore end
+        if e.slotKey == "Back" then cloakHigherIlvl = e.higherIlvlCurrent end
+        if e.slotKey == "Neck" then neckNoUpgrade = e.noUpgrade end
+      end
+      for _, r in ipairs(armsStrongOhRes and armsStrongOhRes.recommendations or {}) do
+        if r.slotKey == "Neck" then neckInRec = true end
       end
       for _, e in ipairs(armsUnknownEstRes and armsUnknownEstRes.bySlot or {}) do
-        if e.slotKey == "Weapon" then armsUnknownCannotCompare = e.cannotCompare end
+        if e.slotKey == "Weapon" then
+          armsUnknownCannotCompare = e.cannotCompare
+          armsUnknownBagStatus = e.status
+        end
+      end
+      -- 背包已有低于身上评分的装备（头部226935已在包内但身上为超高分990004）不进入推荐首位
+      local bagDowngradeRes = bis.Analyse({
+        classKey = "MAGE", specObj = "奥术", faction = "alliance", level = 60,
+        gearOverride = { hasGearData = true, equipped = { Head = 990004 }, equippedLinks = {}, bagItems = { [226935] = 1 }, bankItems = {} }
+      })
+      local bagDowngradeInRec = false
+      for _, r in ipairs(bagDowngradeRes and bagDowngradeRes.recommendations or {}) do
+        if r.slotKey == "Head" then bagDowngradeInRec = true end
       end
 
       -- 联盟奥法 9 级共用 Lv.10 边界：当前已展示 263937，upcoming 不再重复预告 263937 且仍预告 1928
@@ -3955,9 +3988,10 @@ async function main() {
         tostring(noEnchHas249397),
         tostring(enchHas249397),
         tostring(allHas249397),
-        tostring(hitDiff1h == 0 and hitDiff2h > 0),
-        tostring(armsSameDelta ~= nil and armsSameDelta <= 0),
-        tostring(armsUnknownCannotCompare == true),
+        tostring(hitDiff1h == 0 and hitDiff2h > 0 and (alt2hNetDiff or 0) > 25),
+        tostring(armsWeakDelta ~= nil and armsStrongDelta ~= nil and armsWeakDelta < 0 and armsStrongDelta < armsWeakDelta and math.abs((armsWeakDelta - armsStrongDelta) - (60 * 1.18 - 20 * 0.92)) < 0.1),
+        tostring(armsUnknownCannotCompare == true and armsUnknownBagStatus == "in_bag"),
+        tostring(not cloakHigherIlvl and neckNoUpgrade and not neckInRec and not bagDowngradeInRec),
         tostring(arcLv9Res and arcLv9Res.build.bisSlots.Weapon == 263937 and not upHas263937 and upHas1928),
       }, "|"))
     `, 'bis-engine-assertions.lua');
@@ -3966,7 +4000,7 @@ async function main() {
       spArc, spFire, spFrost, ohStatus, armsHasOh, armsEmpty,
       sEle, sEnh, sRest, dCat, dBear,
       frostCap, hitCappedCnt, uncappedCnt, noUpgCnt, headInRec, badSignFmt, bankUpdClosed, bankKeptClosed,
-      noEnch249397, ench249397, all249397, weaponAltHitOk, arms2hEstOk, arms2hCannotCompareOk, lv9BoundaryOk,
+      noEnch249397, ench249397, all249397, weaponAltHitOk, arms2hEstOk, arms2hCannotCompareOk, estUpgradeFilterOk, lv9BoundaryOk,
     ] = (emittedBis[0] || '').split('|');
     bisChecks.push(['法师三专精映射正确', spArc === 'arcane' && spFire === 'fire' && spFrost === 'frost']);
     bisChecks.push(['持双手杖时不把副手标为红框空槽', ohStatus === 'upgrade']);
@@ -3982,9 +4016,10 @@ async function main() {
       bankUpdClosed === 'false' && bankKeptClosed === 'true']);
     bisChecks.push(['仅限制作者装备(249397)按专业限制过滤与放行',
       noEnch249397 === 'false' && ench249397 === 'true' && all249397 === 'true']);
-    bisChecks.push(['单/双手武器备选分别按替换后命中基线折算', weaponAltHitOk === 'true']);
-    bisChecks.push(['双手估算换装计入副手贡献且未知装等标记无法比较',
+    bisChecks.push(['单/双手武器备选分别按替换后命中基线与整套净收益折算', weaponAltHitOk === 'true']);
+    bisChecks.push(['双手估算换装不加倍目标分、计入弱/强副手准确差值并标记未知装等无法比较',
       arms2hEstOk === 'true' && arms2hCannotCompareOk === 'true']);
+    bisChecks.push(['区分装等与估算分、排除非正估算及包内负收益推荐', estUpgradeFilterOk === 'true']);
     bisChecks.push(['9级自动档位与upcoming共用10级下界不重复预告263937', lv9BoundaryOk === 'true']);
 
     // 银行打开并写入 -1 银行槽后触发 PLAYERBANKSLOTS_CHANGED 应更新缓存

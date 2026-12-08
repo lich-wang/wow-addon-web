@@ -1028,24 +1028,28 @@ function Bis.Analyse(opts)
           currentScore, currentEstimated, currentIlvl, currentQuality, currentBaseScore, currentHit = Bis.ScoreItem(currentId, currentLink, build.specData)
         end
       end
+      local mainHandBase = currentBaseScore or 0
       local mainHandHit = currentHit or 0
+      local mainHandEst = currentEstimated
+      local hasOh = (equipped.OffHand or 0) > 0
       local offHandHit = 0
       local ohIlvl, ohQuality = 0, 0
+      local ohScoreVal, ohBaseVal, ohEstVal = 0, 0, false
       local hasReplacedOffHand = false
-      if def.key == "Weapon" and (equipped.OffHand or 0) > 0 then
+      if def.key == "Weapon" and hasOh then
         local ohCached = slotEquippedScoreCache.OffHand
-        local ohScore, ohEst, ohBase
         if ohCached then
-          ohScore, ohEst, ohIlvl, ohQuality, ohBase, offHandHit = ohCached.score, ohCached.estimated, ohCached.ilvl, ohCached.quality, ohCached.baseScore, ohCached.hit or 0
+          ohScoreVal, ohEstVal, ohIlvl, ohQuality, ohBaseVal, offHandHit = ohCached.score, ohCached.estimated, ohCached.ilvl, ohCached.quality, ohCached.baseScore or ohCached.score, ohCached.hit or 0
         else
-          ohScore, ohEst, ohIlvl, ohQuality, ohBase, offHandHit = Bis.ScoreItem(equipped.OffHand, equippedLinks.OffHand, build.specData)
+          ohScoreVal, ohEstVal, ohIlvl, ohQuality, ohBaseVal, offHandHit = Bis.ScoreItem(equipped.OffHand, equippedLinks.OffHand, build.specData)
+          ohBaseVal = ohBaseVal or ohScoreVal
         end
         if targetIs2H then
           hasReplacedOffHand = true
-          currentScore = currentScore + ohScore
-          currentBaseScore = currentBaseScore + (ohBase or ohScore)
+          currentScore = currentScore + ohScoreVal
+          currentBaseScore = mainHandBase + ohBaseVal
           currentHit = mainHandHit + (offHandHit or 0)
-          currentEstimated = currentEstimated or ohEst
+          currentEstimated = currentEstimated or ohEstVal
         end
       end
 
@@ -1069,6 +1073,8 @@ function Bis.Analyse(opts)
         end
       end
 
+      local targetNetForAlts = effTargetScore - effCurrentScore
+      local canCompareWeaponNets = (def.key == "Weapon") and hasGearData and not targetEstimated and not mainHandEst and not (targetIs2H and ohEstVal)
       local altList = build.altsBySlot[def.altKey or def.key] or {}
       local altEntries = {}
       local equippedAltRank = nil
@@ -1076,13 +1082,30 @@ function Bis.Analyse(opts)
         local ait = getById(bisData.items, aid)
         if ait then
           local ascore, aest, _, _, abase, ahit = Bis.ScoreItem(aid, nil, build.specData)
+          local isAlt2H = (ait.is2H == 1)
+          local deltaFromTarget
           if canApplyHitCap and not aest and not targetEstimated then
             local altReplacedHit = (def.key == "Weapon")
-              and (mainHandHit + ((ait.is2H == 1) and (offHandHit or 0) or 0))
+              and (mainHandHit + ((isAlt2H and hasOh) and (offHandHit or 0) or 0))
               or (currentHit or 0)
             local altBaseHit = max(0, totalCurrentHit - altReplacedHit)
             local effAltHit = max(0, min(hitCap, altBaseHit + (ahit or 0)) - altBaseHit)
             ascore = abase + effAltHit * hitWeight
+          end
+          if canCompareWeaponNets and not aest and not (isAlt2H and hasOh and ohEstVal) then
+            local altRepBase = mainHandBase + ((isAlt2H and hasOh) and ohBaseVal or 0)
+            local altRepHit = mainHandHit + ((isAlt2H and hasOh) and (offHandHit or 0) or 0)
+            local altNet
+            if canApplyHitCap then
+              local altBaseHit = max(0, totalCurrentHit - altRepHit)
+              local effOld = max(0, min(hitCap, altBaseHit + altRepHit) - altBaseHit)
+              altNet = ascore - (altRepBase + effOld * hitWeight)
+            else
+              altNet = (abase + (ahit or 0) * hitWeight) - (altRepBase + altRepHit * hitWeight)
+            end
+            deltaFromTarget = targetNetForAlts - altNet
+          else
+            deltaFromTarget = effTargetScore - ascore
           end
           local asrc = GetItemSourceForFaction(ait, build.faction)
           tinsert(altEntries, {
@@ -1090,7 +1113,7 @@ function Bis.Analyse(opts)
             rank = idx,
             item = ait,
             score = ascore,
-            deltaFromTarget = effTargetScore - ascore,
+            deltaFromTarget = deltaFromTarget,
             src = asrc,
             srcType = ClassifySourceType(asrc, build.anchorBandKey),
             inBag = (bagItems[aid] or 0) > 0,
@@ -1134,7 +1157,7 @@ function Bis.Analyse(opts)
       elseif not currentEstimated and not targetEstimated then
         deltaScore = effTargetScore - effCurrentScore
       else
-        -- 任一装备缺少属性只能估算时，使用同一套装等/品质估算体系；双手武器换装计入被卸下的副手
+        -- 任一装备缺少属性只能估算时，按目标自身估值对比当前被替换的全部装备（不因副手而加倍双手目标分）
         local tgtUnit = EstimateItemPower(targetIlvl, targetQuality)
         local curMainUnit = EstimateItemPower(currentIlvl, currentQuality)
         local curOhUnit = 0
@@ -1145,17 +1168,9 @@ function Bis.Analyse(opts)
           cannotCompare = true
           deltaScore = 0
         else
-          local tgtEstTotal = hasReplacedOffHand and (tgtUnit * 2) or tgtUnit
-          local curEstTotal = curMainUnit + (hasReplacedOffHand and curOhUnit or 0)
-          local estDiff = tgtEstTotal - curEstTotal
-          if estDiff < -4 then
-            higherIlvlCurrent = true
-            deltaScore = 0
-          elseif estDiff <= 0 then
-            deltaScore = estDiff
-          else
-            deltaScore = max(1, estDiff)
-          end
+          local estDiff = tgtUnit - (curMainUnit + (hasReplacedOffHand and curOhUnit or 0))
+          deltaScore = (estDiff > 0) and max(1, estDiff) or estDiff
+          higherIlvlCurrent = (not hasReplacedOffHand) and ((currentIlvl or 0) > (targetIlvl or 0)) and (deltaScore <= 0)
         end
       end
 
@@ -1166,10 +1181,10 @@ function Bis.Analyse(opts)
         setBonusNext = format("再拿即激活【%s】%d件套", spProg.name, spProg.nextNeed)
       end
 
-      -- 非空槽、非包内/银行已有且无实际正提升（也不触发套装效果）时，仅保留在按部位对照中，不推入待提升列表
+      -- 非空槽、非包内/银行已有且已算出无实际正收益（区分不可比较与未计上限估算）时，仅保留在按部位对照中，不推入待提升列表
       local isNoUpgrade = false
       if hasGearData and currentId > 0 and status ~= "equipped_bis" and status ~= "in_bag" and status ~= "in_bank" then
-        if higherIlvlCurrent or (not scoreEstimated and deltaScore <= 0 and not setBonusNext) then
+        if (not cannotCompare) and (not hitUncappedEstimate) and deltaScore <= 0 and not setBonusNext then
           isNoUpgrade = true
           noUpgradeCount = noUpgradeCount + 1
         else
@@ -1200,6 +1215,8 @@ function Bis.Analyse(opts)
       elseif isNoUpgrade then
         if higherIlvlCurrent then
           tinsert(reasons, format("当前装等 %d 高于此阶段推荐 (%d)，无需换装", currentIlvl, targetIlvl))
+        elseif currentEstimated or targetEstimated then
+          tinsert(reasons, format("当前装备估算评分已不低于推荐目标 (%+.1f分)，无需换装", deltaScore))
         else
           tinsert(reasons, format("当前装备评分已不低于推荐目标 (%+.1f分)，无需换装", deltaScore))
         end
@@ -1289,7 +1306,7 @@ function Bis.Analyse(opts)
         tinsert(bySlot, entry)
         if status == "equipped_bis" then
           tinsert(completedSlots, entry)
-        elseif not isNoUpgrade then
+        elseif not isNoUpgrade and not ((status == "in_bag" or status == "in_bank") and hasGearData and currentId > 0 and not scoreEstimated and deltaScore <= 0 and not setBonusNext) then
           tinsert(recommendations, entry)
           if groupKey and find(groupKey, "^dungeon:") and status ~= "in_bag" and status ~= "in_bank" then
             local bucket = dungeonBuckets[groupKey]
@@ -1375,11 +1392,11 @@ function Bis.Analyse(opts)
       for _, def in ipairs(SLOT_DEFS) do
         local idAll = cAll[def.key] or 0
         local idNone = cNone[def.key] or 0
-        if idAll ~= idNone and idAll > 0 then
+        if idAll > 0 then
           local it = getById(bisData.items, idAll)
           local src = it and GetItemSourceForFaction(it, build.faction) or nil
           if src and src.p and not profSet[src.p] then
-            out[def.key] = idNone
+            out[def.key] = (idNone ~= idAll) and idNone or 0
           else
             out[def.key] = idAll
           end

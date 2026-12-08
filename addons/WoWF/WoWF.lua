@@ -4902,10 +4902,12 @@ local function RenderTabSmartMatch()
         local r = topRecs[i]
         local itemLink = FormatItemLink(r.targetId, r.targetItem and r.targetItem.n, r.targetItem and r.targetItem.q)
         local tag
+        local cmpSuffix = r.cannotCompare and "·无法比较" or ""
         if r.status == "in_bag" then
-          tag = r.canEquipNow and "|cff00ffcc(背包可穿)|r" or string.format("|cff00ffcc(背包·Lv.%d)|r", r.reqLv or 1)
+          tag = r.canEquipNow and string.format("|cff00ffcc(背包可穿%s)|r", cmpSuffix)
+            or string.format("|cff00ffcc(背包·Lv.%d%s)|r", r.reqLv or 1, cmpSuffix)
         elseif r.status == "in_bank" then
-          tag = "|cff00ffcc(银行已有)|r"
+          tag = string.format("|cff00ffcc(银行已有%s)|r", cmpSuffix)
         elseif r.status == "empty_slot" then
           tag = "|cffff5555(空槽补齐)|r"
         elseif bisRes.hasGearData then
@@ -7564,11 +7566,13 @@ local function FormatBisStatusTag(entry, hasGearData)
   if entry.status == "equipped_bis" then
     return "|cff00ff00[已毕业]|r"
   elseif entry.status == "in_bag" then
-    return entry.canEquipNow and "|cff00ffcc[背包已有·可穿]|r"
-      or string.format("|cff00ffcc[背包已有·Lv.%d可穿]|r", entry.reqLv or 1)
+    local cmpSuffix = entry.cannotCompare and "·无法比较" or ""
+    return entry.canEquipNow and string.format("|cff00ffcc[背包已有·可穿%s]|r", cmpSuffix)
+      or string.format("|cff00ffcc[背包已有·Lv.%d可穿%s]|r", entry.reqLv or 1, cmpSuffix)
   elseif entry.status == "in_bank" then
-    return entry.canEquipNow and "|cff00ffcc[银行已有·可穿]|r"
-      or string.format("|cff00ffcc[银行已有·Lv.%d可穿]|r", entry.reqLv or 1)
+    local cmpSuffix = entry.cannotCompare and "·无法比较" or ""
+    return entry.canEquipNow and string.format("|cff00ffcc[银行已有·可穿%s]|r", cmpSuffix)
+      or string.format("|cff00ffcc[银行已有·Lv.%d可穿%s]|r", entry.reqLv or 1, cmpSuffix)
   elseif entry.status == "empty_slot" then
     return "|cffff5555[空槽急需]|r"
   elseif hasGearData then
