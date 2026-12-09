@@ -42,6 +42,138 @@ export async function patchQuestie(zip) {
   }
 }
 
+/**
+ * QuestieDB 打包时保留的本地化语言。
+ *
+ * 上游 baked 模式把 9 种语言的实体翻译全部内嵌进 `QuestieDB_Forever.toc` 的
+ * `## X-l10n-<locale>-<Type>` 元数据键里，压缩后 7.66 MiB。桌面端旧版走 4 MiB 单批的
+ * JSON IPC 分批安装，单个 `.toc` 超过 4 MiB 就只能整块作为「不可再拆的单条目批次」发送，
+ * 既慢又会在日志里留告警。本站只服务中文用户，因此只保留 zhCN。
+ *
+ * 安全前提（已核对 `QuestieDB/src/l10n/overlay.lua`）：
+ * - `loadLocaleBlocks()` 对 `overlay.localeIndex[locale]` 为 nil 的语言直接返回空表，
+ *   不回退去找块，所以被砍掉的语言不会触发 `missing localization block` 报错；
+ * - 但 `overlay.available` 由 `X-l10n-Version` 决定，且 `availableTypes` 里的每种实体
+ *   都会强制要求对应语言的块存在。因此**必须同时把 `config.locales` 收窄**，否则
+ *   被砍语言的客户端仍会走到 error 分支。
+ */
+export const QUESTIE_DB_KEPT_LOCALES = ['zhCN'];
+
+/** TOC 里本地化元数据键的形状：`## X-l10n-<locale>-<Type>[-<chunk>]: ...` */
+const L10N_KEY_RE = /^##\s*X-l10n-([A-Za-z]{4})-([A-Za-z]+)(?:-(\d+))?\s*:/;
+
+/**
+ * 从 QuestieDB 的 TOC 中删掉未保留语言的 `X-l10n-*` 元数据块，并同步收窄
+ * `QuestieDB/src/config.lua` 的 `config.locales`。
+ *
+ * @param {import('jszip')} zip 已合并 QuestieDB 的插件包
+ * @param {string[]} [keepLocales] 保留的语言，默认只留 zhCN
+ * @returns {Promise<{ removedKeys: number, keptLocales: string[], droppedLocales: string[] }>}
+ */
+export async function pruneQuestieDBLocales(zip, keepLocales = QUESTIE_DB_KEPT_LOCALES) {
+  const keep = new Set(keepLocales);
+  const tocPaths = ['QuestieDB/QuestieDB_Forever.toc', 'QuestieDB/QuestieDB_Camelot.toc'];
+  const present = new Map(); // 每个 TOC 路径 -> 该 TOC 里出现的语言集合
+
+  for (const tocPath of tocPaths) {
+    const file = zip.file(tocPath);
+    if (!file) continue;
+    const text = await file.async('string');
+    const locales = new Set();
+    for (const line of text.split(/\r?\n/)) {
+      const m = L10N_KEY_RE.exec(line);
+      if (m) locales.add(m[1]);
+    }
+    present.set(tocPath, locales);
+  }
+
+  if (present.size === 0) {
+    return { removedKeys: 0, keptLocales: [], droppedLocales: [] };
+  }
+
+  // 上游若改了 TOC 格式（例如换掉 X-l10n- 前缀），这里必须炸出来，
+  // 而不是静默跳过、留下一个体积翻倍的包。
+  const allLocales = new Set();
+  for (const locales of present.values()) for (const l of locales) allLocales.add(l);
+  if (allLocales.size === 0) {
+    throw new Error(
+      '[QuestieDB] QuestieDB TOC 中未找到任何 ## X-l10n-<locale>-<Type> 元数据块，' +
+        '上游格式可能已变更；请先核对 QuestieDB/src/config.lua 与 overlay.lua 再更新裁剪逻辑。'
+    );
+  }
+
+  const dropped = [...allLocales].filter((l) => !keep.has(l));
+  const kept = [...allLocales].filter((l) => keep.has(l));
+  for (const locale of keep) {
+    if (!allLocales.has(locale)) {
+      throw new Error(
+        `[QuestieDB] 要求保留的本地化语言 ${locale} 在上游 TOC 中不存在（实际有：${[...allLocales].join(', ')}）`
+      );
+    }
+  }
+  if (dropped.length === 0) {
+    return { removedKeys: 0, keptLocales: kept, droppedLocales: [] };
+  }
+
+  const dropRe = new RegExp(`^##\\s*X-l10n-(${dropped.join('|')})-`);
+  // 按「元数据键」去重计数：Forever / Camelot 两份副本内容一致，同一条键会出现两次，
+  // 日志里报 2× 会让人误判裁剪效果。
+  const removedKeyNames = new Set();
+  const rewritten = new Map();
+
+  for (const tocPath of present.keys()) {
+    const text = await zip.file(tocPath).async('string');
+    const keptLines = text.split(/\r?\n/).filter((line) => {
+      if (!dropRe.test(line)) return true;
+      removedKeyNames.add(line.slice(0, line.indexOf(':')).trim());
+      return false;
+    });
+    rewritten.set(tocPath, keptLines.join('\n'));
+  }
+
+  for (const [tocPath, text] of rewritten) {
+    zip.file(tocPath, text);
+  }
+
+  // Forever 与 Camelot 必须保持字节一致（客户端优先加载 Camelot，不一致会半更新报错）
+  if (rewritten.size === 2) {
+    const [a, b] = [...rewritten.values()];
+    if (a !== b) {
+      throw new Error('[QuestieDB] 裁剪后 QuestieDB_Forever.toc 与 QuestieDB_Camelot.toc 内容不一致');
+    }
+  }
+
+  // 收窄 config.locales：保留语言按上游原有顺序，避免打乱生成的块顺序
+  const cfgPath = 'QuestieDB/src/config.lua';
+  const cfgFile = zip.file(cfgPath);
+  if (!cfgFile) {
+    throw new Error(
+      `[QuestieDB] 未找到 ${cfgPath}，无法收窄 config.locales；` +
+        '缺少这一步会让被裁剪语言的客户端触发 "missing localization block" 报错。'
+    );
+  }
+  const cfg = await cfgFile.async('string');
+  const cfgMatch = /config\.locales\s*=\s*\{([^}]*)\}/.exec(cfg);
+  if (!cfgMatch) {
+    throw new Error(`[QuestieDB] ${cfgPath} 中未找到 config.locales 定义，上游格式可能已变更`);
+  }
+  const declared = [...cfgMatch[1].matchAll(/"([A-Za-z]{4})"/g)].map((m) => m[1]);
+  if (declared.length === 0) {
+    throw new Error(`[QuestieDB] ${cfgPath} 的 config.locales 为空，拒绝继续裁剪`);
+  }
+  const nextDeclared = declared.filter((l) => keep.has(l));
+  if (nextDeclared.length === 0) {
+    throw new Error(`[QuestieDB] 保留语言 ${[...keep].join(', ')} 不在 config.locales 中`);
+  }
+  const nextCfg = cfg.replace(
+    cfgMatch[0],
+    `config.locales = { ${nextDeclared.map((l) => `"${l}"`).join(', ')} }`
+  );
+  if (nextCfg !== cfg) zip.file(cfgPath, nextCfg);
+
+  return { removedKeys: removedKeyNames.size, keptLocales: nextDeclared, droppedLocales: dropped };
+}
+
 export async function patchQuestieDB(zip) {
   const dbTocs = ['QuestieDB/QuestieDB_Forever.toc', 'QuestieDB/QuestieDB_Camelot.toc'];
   for (const tocPath of dbTocs) {

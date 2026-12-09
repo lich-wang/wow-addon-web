@@ -5,7 +5,7 @@ import JSZip from 'jszip';
 import { patchIceHUDZhCN } from './locales/icehud.js';
 import { patchLueur } from './locales/lueur.js';
 import { patchBagnon } from './locales/bagnon.js';
-import { patchQuestie, patchQuestieDB } from './locales/quests.js';
+import { patchQuestie, patchQuestieDB, pruneQuestieDBLocales } from './locales/quests.js';
 import { syncFlavorTocs, validateFlavorTocs } from './bundled-tocs.js';
 import { describeHosting, verifyAddonHosting } from './addon-hosting.js';
 import { buildChunkManifest, chunkBuffer } from './openmap-chunks.js';
@@ -826,6 +826,15 @@ async function processQuestieForever() {
     zip.file('QuestieDB/QuestieDB_Forever.toc', await camelotToc.async('nodebuffer'));
   }
   await patchQuestieDB(zip);
+  // 只保留 zhCN 的实体翻译块：把 7.66 MiB 的 QuestieDB TOC 压到 4 MiB 单批以内，
+  // 否则桌面端旧版 JSON IPC 只能把它当「不可再拆的单条目批次」整块发送。
+  const pruned = await pruneQuestieDBLocales(zip);
+  if (pruned.droppedLocales.length > 0) {
+    console.log(
+      `[Questie] QuestieDB 本地化裁剪：保留 ${pruned.keptLocales.join(', ')}，` +
+        `移除 ${pruned.droppedLocales.join(', ')}（${pruned.removedKeys} 条元数据）`
+    );
+  }
   // Forever / Camelot 清单的对齐与校验统一在 finalizeBundledTocs() 里做，覆盖全部插件包
 
   const outBuf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 9 } });
