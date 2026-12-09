@@ -105,6 +105,34 @@ test('已只有 zhCN 时不做任何改写，避免无谓重压缩', async () =>
   const result = await pruneQuestieDBLocales(zip);
   assert.equal(result.removedKeys, 0);
   assert.deepEqual(result.droppedLocales, []);
+  const cfg = await zip.file('QuestieDB/src/config.lua').async('string');
+  assert.ok(cfg.includes('config.locales = { "zhCN" }'));
+});
+
+test('TOC 已只剩 zhCN 但 config.locales 仍声明其它语言时，仍收窄配置（CodeRabbit #1）', async () => {
+  // 半同步状态：TOC 没有待删语言，但 config 还列着 deDE。若提前 return 会漏掉收窄，
+  // 产出配置与 TOC 不同步的包。
+  const zip = await makeZip({ locales: ['zhCN'] });
+  zip.file('QuestieDB/src/config.lua', makeConfig(['deDE', 'zhCN']));
+
+  const result = await pruneQuestieDBLocales(zip);
+  assert.equal(result.removedKeys, 0, '没有待删 TOC 语言');
+  assert.deepEqual(result.droppedLocales, []);
+  assert.deepEqual(result.keptLocales, ['zhCN']);
+
+  const cfg = await zip.file('QuestieDB/src/config.lua').async('string');
+  assert.ok(cfg.includes('config.locales = { "zhCN" }'), `config 未被收窄：\n${cfg}`);
+});
+
+test('保留语言不在 config.locales 时一律失败，即使 nextDeclared 非空（CodeRabbit #2）', async () => {
+  // TOC 有 deDE/zhCN/zhTW，config 只有 deDE/zhCN —— 请求保留 zhTW 时必须失败，
+  // 不能因为 nextDeclared（zhCN）非空就静默丢掉 zhTW。
+  const zip = await makeZip({ locales: ['deDE', 'zhCN', 'zhTW'] });
+  zip.file('QuestieDB/src/config.lua', makeConfig(['deDE', 'zhCN']));
+  await assert.rejects(
+    () => pruneQuestieDBLocales(zip, ['zhCN', 'zhTW']),
+    /要求保留的本地化语言 zhTW 不在 .*config\.locales 中/
+  );
 });
 
 test('包内没有 QuestieDB TOC 时安全返回（例如非 Questie 包）', async () => {
@@ -143,5 +171,8 @@ test('config.locales 里没有保留语言时直接失败', async () => {
   const zip = await makeZip({ locales: ['deDE', 'zhCN'] });
   // TOC 有 zhCN，但 config.lua 只声明 deDE —— 数据与配置已经漂移，必须拦下
   zip.file('QuestieDB/src/config.lua', makeConfig(['deDE']));
-  await assert.rejects(() => pruneQuestieDBLocales(zip), /保留语言 zhCN 不在 config\.locales 中/);
+  await assert.rejects(
+    () => pruneQuestieDBLocales(zip),
+    /要求保留的本地化语言 zhCN 不在 .*config\.locales 中/
+  );
 });

@@ -103,7 +103,6 @@ export async function pruneQuestieDBLocales(zip, keepLocales = QUESTIE_DB_KEPT_L
   }
 
   const dropped = [...allLocales].filter((l) => !keep.has(l));
-  const kept = [...allLocales].filter((l) => keep.has(l));
   for (const locale of keep) {
     if (!allLocales.has(locale)) {
       throw new Error(
@@ -111,39 +110,11 @@ export async function pruneQuestieDBLocales(zip, keepLocales = QUESTIE_DB_KEPT_L
       );
     }
   }
-  if (dropped.length === 0) {
-    return { removedKeys: 0, keptLocales: kept, droppedLocales: [] };
-  }
 
-  const dropRe = new RegExp(`^##\\s*X-l10n-(${dropped.join('|')})-`);
-  // 按「元数据键」去重计数：Forever / Camelot 两份副本内容一致，同一条键会出现两次，
-  // 日志里报 2× 会让人误判裁剪效果。
-  const removedKeyNames = new Set();
-  const rewritten = new Map();
-
-  for (const tocPath of present.keys()) {
-    const text = await zip.file(tocPath).async('string');
-    const keptLines = text.split(/\r?\n/).filter((line) => {
-      if (!dropRe.test(line)) return true;
-      removedKeyNames.add(line.slice(0, line.indexOf(':')).trim());
-      return false;
-    });
-    rewritten.set(tocPath, keptLines.join('\n'));
-  }
-
-  for (const [tocPath, text] of rewritten) {
-    zip.file(tocPath, text);
-  }
-
-  // Forever 与 Camelot 必须保持字节一致（客户端优先加载 Camelot，不一致会半更新报错）
-  if (rewritten.size === 2) {
-    const [a, b] = [...rewritten.values()];
-    if (a !== b) {
-      throw new Error('[QuestieDB] 裁剪后 QuestieDB_Forever.toc 与 QuestieDB_Camelot.toc 内容不一致');
-    }
-  }
-
-  // 收窄 config.locales：保留语言按上游原有顺序，避免打乱生成的块顺序
+  // ---- config.locales 校验与收窄 ----
+  // 先校验再改写：无论是否需要裁剪 TOC，配置都必须与保留语言严格一致。
+  // 只跳过 TOC 改写、不跳过配置处理——否则「TOC 已只剩 zhCN、config 仍声明 9 种」这种
+  // 半同步状态会被静默放过，客户端照样触发 missing localization block。
   const cfgPath = 'QuestieDB/src/config.lua';
   const cfgFile = zip.file(cfgPath);
   if (!cfgFile) {
@@ -161,10 +132,51 @@ export async function pruneQuestieDBLocales(zip, keepLocales = QUESTIE_DB_KEPT_L
   if (declared.length === 0) {
     throw new Error(`[QuestieDB] ${cfgPath} 的 config.locales 为空，拒绝继续裁剪`);
   }
-  const nextDeclared = declared.filter((l) => keep.has(l));
-  if (nextDeclared.length === 0) {
-    throw new Error(`[QuestieDB] 保留语言 ${[...keep].join(', ')} 不在 config.locales 中`);
+  // 逐项校验每个保留语言都真的声明在 config.locales 里。只检查 nextDeclared 非空是不够的：
+  // keep=[zhCN,zhTW] 而 config 只有 zhCN 时，nextDeclared 非空会放行，zhTW 被静默丢弃。
+  const missingInConfig = [...keep].filter((l) => !declared.includes(l));
+  if (missingInConfig.length > 0) {
+    throw new Error(
+      `[QuestieDB] 要求保留的本地化语言 ${missingInConfig.join(', ')} 不在 ${cfgPath} 的 config.locales 中` +
+        `（声明为：${declared.join(', ')}）`
+    );
   }
+  const nextDeclared = declared.filter((l) => keep.has(l));
+
+  // ---- TOC 改写（仅在确有语言需要删除时执行） ----
+  const removedKeyNames = new Set();
+  if (dropped.length > 0) {
+    const dropRe = new RegExp(`^##\\s*X-l10n-(${dropped.join('|')})-`);
+    // 按「元数据键」去重计数：Forever / Camelot 两份副本内容一致，同一条键会出现两次，
+    // 日志里报 2× 会让人误判裁剪效果。
+    const rewritten = new Map();
+
+    for (const tocPath of present.keys()) {
+      const text = await zip.file(tocPath).async('string');
+      const keptLines = text.split(/\r?\n/).filter((line) => {
+        if (!dropRe.test(line)) return true;
+        removedKeyNames.add(line.slice(0, line.indexOf(':')).trim());
+        return false;
+      });
+      rewritten.set(tocPath, keptLines.join('\n'));
+    }
+
+    for (const [tocPath, text] of rewritten) {
+      zip.file(tocPath, text);
+    }
+
+    // Forever 与 Camelot 必须保持字节一致（客户端优先加载 Camelot，不一致会半更新报错）
+    if (rewritten.size === 2) {
+      const [a, b] = [...rewritten.values()];
+      if (a !== b) {
+        throw new Error(
+          '[QuestieDB] 裁剪后 QuestieDB_Forever.toc 与 QuestieDB_Camelot.toc 内容不一致'
+        );
+      }
+    }
+  }
+
+  // 收窄 config.locales：保留语言按上游原有顺序，避免打乱生成的块顺序
   const nextCfg = cfg.replace(
     cfgMatch[0],
     `config.locales = { ${nextDeclared.map((l) => `"${l}"`).join(', ')} }`
