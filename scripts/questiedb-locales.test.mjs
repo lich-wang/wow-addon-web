@@ -159,7 +159,90 @@ test('缺少 src/config.lua 时直接失败（否则裁剪后客户端会报缺�
 test('config.locales 无法解析时直接失败', async () => {
   const zip = await makeZip();
   zip.file('QuestieDB/src/config.lua', 'local config = {}\nreturn config\n');
-  await assert.rejects(() => pruneQuestieDBLocales(zip), /未找到 config\.locales 定义/);
+  await assert.rejects(() => pruneQuestieDBLocales(zip), /无法唯一确定实际生效的 config\.locales 赋值/);
+});
+
+test('注释里的 config.locales 不会被误当成实际赋值（CodeRabbit #3）', async () => {
+  // 上游在真实赋值前放一行注释形式的同名文本；裸正则会命中注释、只改注释，
+  // 结果 TOC 删了 deDE 但实际配置仍声明它。这里必须只改真实赋值。
+  const zip = await makeZip();
+  zip.file(
+    'QuestieDB/src/config.lua',
+    [
+      'local config = {}',
+      '',
+      '-- 历史上这里是 config.locales = { "deDE", "zhCN" }，现在按 generated 顺序排列',
+      'config.locales = { "deDE", "zhCN" }',
+      'config.l10nVersion = 1',
+      'return config',
+    ].join('\n')
+  );
+
+  const result = await pruneQuestieDBLocales(zip);
+  assert.deepEqual(result.keptLocales, ['zhCN']);
+
+  const cfg = await zip.file('QuestieDB/src/config.lua').async('string');
+  // 注释原样保留
+  assert.ok(
+    cfg.includes('-- 历史上这里是 config.locales = { "deDE", "zhCN" }'),
+    `注释被误改：\n${cfg}`
+  );
+  // 真实赋值被收窄
+  assert.ok(/\nconfig\.locales = \{ "zhCN" \}/.test(cfg), `真实赋值未收窄：\n${cfg}`);
+  assert.ok(!/\nconfig\.locales = \{ "deDE"/.test(cfg), `真实赋值仍含 deDE：\n${cfg}`);
+});
+
+test('长注释 --[[ ]] 与 --[==[ ]==] 内的 config.locales 同样被忽略', async () => {
+  const zip = await makeZip();
+  zip.file(
+    'QuestieDB/src/config.lua',
+    [
+      'local config = {}',
+      '',
+      '--[[',
+      'config.locales = { "deDE", "frFR" }',
+      ']]',
+      '--[==[',
+      'config.locales = { "koKR" }',
+      ']==]',
+      'config.locales = { "frFR", "zhCN" }',
+      'return config',
+    ].join('\n')
+  );
+
+  const result = await pruneQuestieDBLocales(zip);
+  assert.deepEqual(result.keptLocales, ['zhCN']);
+
+  const cfg = await zip.file('QuestieDB/src/config.lua').async('string');
+  assert.ok(cfg.includes('config.locales = { "deDE", "frFR" }'), '长注释 1 被误改');
+  assert.ok(cfg.includes('config.locales = { "koKR" }'), '长注释 2 被误改');
+  assert.ok(/\nconfig\.locales = \{ "zhCN" \}/.test(cfg), `真实赋值未收窄：\n${cfg}`);
+});
+
+test('字符串里的 "--" 不会被当作注释起点', async () => {
+  const zip = await makeZip();
+  zip.file(
+    'QuestieDB/src/config.lua',
+    ['local config = {}', 'config.banner = "a--b"', 'config.locales = { "deDE", "zhCN" }', 'return config'].join(
+      '\n'
+    )
+  );
+  const result = await pruneQuestieDBLocales(zip);
+  assert.deepEqual(result.keptLocales, ['zhCN']);
+  const cfg = await zip.file('QuestieDB/src/config.lua').async('string');
+  assert.ok(cfg.includes('config.banner = "a--b"'));
+  assert.ok(/\nconfig\.locales = \{ "zhCN" \}/.test(cfg));
+});
+
+test('config.locales 出现多处真实赋值时失败，不猜哪一处生效', async () => {
+  const zip = await makeZip();
+  zip.file(
+    'QuestieDB/src/config.lua',
+    ['local config = {}', 'config.locales = { "deDE" }', 'config.locales = { "zhCN" }', 'return config'].join(
+      '\n'
+    )
+  );
+  await assert.rejects(() => pruneQuestieDBLocales(zip), /无法唯一确定实际生效的 config\.locales 赋值/);
 });
 
 test('要求保留的语言在上游不存在时直接失败', async () => {
