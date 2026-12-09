@@ -391,7 +391,7 @@ test('新版桌面端若被 WebView 降级为 postMessage（probe_raw_ipc 返回
   assertExtractedMatches(extracted, originalFiles);
 });
 
-test('旧版 JSON IPC 遇到大于单批上限的 ZIP64 多条目整包或超大 .toc 组合时，在发送前直接拒绝，绝不绕过上限', async () => {
+test('旧版 JSON IPC 遇到无法拆分的 ZIP64 多条目整包时，在发送前直接拒绝，绝不绕过上限', async () => {
   const { zipBytes } = await buildSampleAddonZip(6, 5000);
   // 伪造 ZIP64 EOCD totalEntries = 0xffff，触发 planZipBatches 返回 null
   const zip64Bytes = new Uint8Array(zipBytes);
@@ -443,22 +443,80 @@ test('旧版 JSON IPC 遇到大于单批上限的 ZIP64 多条目整包或超大
     'maxSingleRequestBytes 小于 maxBatchBytes 时，无法拆分的超限 ZIP64 包也不应绕过 hardLimit 调用 install_zip'
   );
 
-  // 多个 .toc 组合超过单批上限时，也应在发包前直接抛错（0 批发送）
-  const multiTocZip = new JSZip();
-  multiTocZip.file('BigToc/a.bin', makeBytes(1000, 5), { compression: 'STORE' });
-  multiTocZip.file('BigToc/A.toc', '## Version: 1.0\n' + 'A'.repeat(3000));
-  multiTocZip.file('BigToc/B.toc', '## Version: 1.0\n' + 'B'.repeat(3000));
-  const multiTocBytes = await multiTocZip.generateAsync({ type: 'uint8array', compression: 'STORE' });
+  // 多个 .toc 组合超过单批上限时不再中止安装，而是切成多个尾部批次（见下方独立用例）
+});
 
-  await assert.rejects(
-    () =>
-      agentInstallZip('C:\\Games\\WoW\\_forever_\\Interface\\AddOns', multiTocBytes, {
-        maxBatchBytes: 4500,
-        maxSingleRequestBytes: 10000,
-      }),
-    /无法放入同一末批/
+test('旧版 JSON IPC 遇到多个 .toc 合计超过单批上限时，切成多个尾部批次安装成功（Questie 回归）', async () => {
+  // 复现 Questie 真实包形态：QuestieDB_Forever.toc / QuestieDB_Camelot.toc 各约 7.7 MiB，
+  // 合计 15.4 MiB，远超旧版 JSON IPC 的 4 MiB；此前会抛「所有 .toc 文件总计约 15.4 MB，
+  // 超过单批上限（4.0 MB），无法放入同一末批，已中止安装」导致更新失败。
+  const multiTocZip = new JSZip();
+  const originalFiles = new Map();
+  const tocPayloads = [
+    ['BigToc/A.toc', 3000, 'A'],
+    ['BigToc/B.toc', 3000, 'B'],
+  ];
+  multiTocZip.file('BigToc/a.bin', makeBytes(1000, 5), { compression: 'STORE' });
+  originalFiles.set('BigToc/a.bin', makeBytes(1000, 5));
+  for (const [name, size, ch] of tocPayloads) {
+    const content = '## Version: 1.0\n' + ch.repeat(size);
+    multiTocZip.file(name, content, { compression: 'STORE' });
+    originalFiles.set(name, Buffer.from(content, 'utf8'));
+  }
+  const multiTocBytes = await multiTocZip.generateAsync({
+    type: 'uint8array',
+    compression: 'STORE',
+  });
+
+  const extracted = new Map();
+  const batchEntryNamesLog = [];
+  let installZipCalls = 0;
+
+  globalThis.window = {
+    __TAURI_INTERNALS__: {
+      async invoke(cmd, args) {
+        if (cmd === 'ping') {
+          return {
+            status: 'ok',
+            version: '1.0.9',
+            maxBodyBytes: 256 * 1024 * 1024,
+            platform: 'windows',
+            installations: [],
+          };
+        }
+        if (cmd === 'install_zip') {
+          installZipCalls += 1;
+          const bytes = new Uint8Array(args.zipBytes);
+          assert.ok(bytes.byteLength <= 4500, `单批 ${bytes.byteLength} 超出 4500 B 上限`);
+          const count = await extractEntriesInto(bytes, extracted, batchEntryNamesLog);
+          return { success: true, fileCount: count };
+        }
+        throw new Error(`unexpected cmd: ${cmd}`);
+      },
+    },
+  };
+
+  const totalCount = await agentInstallZip(
+    'C:\\Games\\WoW\\_forever_\\Interface\\AddOns',
+    multiTocBytes,
+    { maxBatchBytes: 4500, maxSingleRequestBytes: 10000 }
   );
-  assert.equal(installZipCalled, false, '多 .toc 超限应发包前直接中止');
+
+  assert.ok(installZipCalls >= 2, '超限的 .toc 组应拆成多批发送，而不是直接中止');
+  assert.equal(totalCount, originalFiles.size);
+  assertExtractedMatches(extracted, originalFiles);
+
+  // 数据文件批次必须先于任何 .toc 批次
+  const firstTocBatch = batchEntryNamesLog.findIndex((names) =>
+    names.some((n) => n.toLowerCase().endsWith('.toc'))
+  );
+  assert.ok(firstTocBatch > 0);
+  for (let i = 0; i < firstTocBatch; i++) {
+    assert.ok(
+      batchEntryNamesLog[i].every((n) => !n.toLowerCase().endsWith('.toc')),
+      `第 ${i + 1} 批不应包含 .toc`
+    );
+  }
 });
 
 test('新版桌面端 Raw IPC 遇到无法拆分的超限 ZIP64 整包时，在发送前直接拒绝', async () => {

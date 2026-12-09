@@ -786,7 +786,8 @@ async function postZipToAgent(
  * - 新版桌面端（supportsRawInstallZip）直接走二进制 Raw Tauri IPC（`install_zip_raw`），完全不经过 127.0.0.1:24642；
  * - 旧版桌面端（v1.0.7–v1.0.9）直接走分批兼容 JSON IPC（`install_zip`：普通批次 <= 4 MiB，不可拆单文件放行至 32 MiB 并告警），同样不经过 127.0.0.1:24642，彻底避免本地环回拦截与 HTTP/IPC 并发写竞争；
  * - 浏览器端通过本地助手（127.0.0.1:24642）分批上传，兼容所有历史版本（包括仅支持 200 MiB 上限的旧版）；
- * - 所有 *.toc 文件放在最后一批，确保中途失败不提前改写本地版本号。
+ * - 所有 *.toc 文件安排在所有普通文件之后的尾部批次（`.toc` 合计超单批上限时继续拆成多个尾部批次），
+ *   且插件主 TOC（`Addon/Addon.toc`）是整包最后一个写入的文件，确保中途失败不提前改写本地版本号。
  */
 export async function agentInstallZip(
   addonsPath: string,
