@@ -1141,23 +1141,44 @@ async function processLayerAnarchy() {
 // 13. Forever ChatGuard (Public Chat Spam & Noise Filter for WoW Forever)
 // ---------------------------------------------------------------------------
 async function processForeverChatGuard() {
+  const cacheName = 'forever-chatguard.zip';
   const fallbackUrl = 'https://github.com/DoctorB/forever-chatguard/releases/download/v1.2.1/ForeverChatGuard-v1.2.1.zip';
   const latestGithub = await getLatestGitHubRelease(
     'DoctorB/forever-chatguard',
     name => /^ForeverChatGuard-.*\.zip$/i.test(name)
   );
 
-  let buf = null;
-  if (latestGithub?.url) {
-    try {
-      buf = await downloadBuffer(latestGithub.url);
-      writeUpstreamCache('forever-chatguard.zip', buf, latestGithub.url);
-    } catch (err) {
-      console.warn(`[Warn] Forever ChatGuard GitHub asset download failed (${err.message}), trying CurseForge...`);
-    }
+  // 先下载并验证 ZIP 与必要文件（patchForeverChatGuard 会校验 .toc 与 enUS.lua），
+  // 全部通过后再写入上游缓存，避免 HTTP 200 错误页或残包污染有效缓存。
+  async function tryLoadCandidate(candidateUrl) {
+    const rawBuf = await downloadBuffer(candidateUrl);
+    const parsedZip = await JSZip.loadAsync(rawBuf);
+    console.log('Injecting full zhCN localization for Forever ChatGuard...');
+    await patchForeverChatGuard(parsedZip);
+    writeUpstreamCache(cacheName, rawBuf, candidateUrl);
+    return { zip: parsedZip, sourceUrl: candidateUrl };
   }
 
-  if (!buf) {
+  let loaded = null;
+  let lastError = null;
+  const triedUrls = new Set();
+
+  const tryUrl = async (label, candidateUrl) => {
+    if (!candidateUrl || triedUrls.has(candidateUrl)) return;
+    triedUrls.add(candidateUrl);
+    try {
+      loaded = await tryLoadCandidate(candidateUrl);
+    } catch (err) {
+      lastError = err;
+      console.warn(`[Warn] Forever ChatGuard ${label} failed (${err.message}), trying next source...`);
+    }
+  };
+
+  if (latestGithub?.url) {
+    await tryUrl('GitHub release', latestGithub.url);
+  }
+
+  if (!loaded) {
     const latestCf = await getLatestCurseForgeFile(
       1744553,
       (name, file) =>
@@ -1165,28 +1186,35 @@ async function processForeverChatGuard() {
         (!Array.isArray(file?.gameVersionTypeIds) || file.gameVersionTypeIds.includes(FOREVER_GAME_VERSION_TYPE_ID))
     );
     if (latestCf?.url) {
-      try {
-        buf = await downloadBuffer(latestCf.url);
-        writeUpstreamCache('forever-chatguard.zip', buf, latestCf.url);
-      } catch (err) {
-        console.warn(`[Warn] Forever ChatGuard CurseForge asset download failed (${err.message}), falling back to default URL/cache...`);
-      }
+      await tryUrl('CurseForge release', latestCf.url);
     }
   }
 
-  if (!buf) {
-    buf = await downloadBuffer(fallbackUrl, 'forever-chatguard.zip');
+  if (!loaded) {
+    await tryUrl('fallback release', fallbackUrl);
+  }
+
+  if (!loaded) {
+    const cachePath = path.join(UPSTREAM_CACHE_DIR, cacheName);
+    const cacheSourcePath = `${cachePath}.source`;
+    if (!fs.existsSync(cachePath)) {
+      throw lastError || new Error('Forever ChatGuard download failed and no upstream cache is available');
+    }
+    console.log(`[Cache Fallback] All remote sources failed, using cached upstream: ${cachePath}`);
+    const cachedBuf = fs.readFileSync(cachePath);
+    const cachedZip = await JSZip.loadAsync(cachedBuf);
+    console.log('Injecting full zhCN localization for Forever ChatGuard...');
+    await patchForeverChatGuard(cachedZip);
+    const cachedSource = fs.existsSync(cacheSourcePath)
+      ? fs.readFileSync(cacheSourcePath, 'utf-8').trim() || 'cache://unknown'
+      : 'cache://unknown';
+    loaded = { zip: cachedZip, sourceUrl: cachedSource };
   }
 
   const outPath = path.join(OUTPUT_DIR, 'forever-chatguard.zip');
-  const zip = await JSZip.loadAsync(buf);
-
-  console.log('Injecting full zhCN localization for Forever ChatGuard...');
-  await patchForeverChatGuard(zip);
-
-  const outBuf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 9 } });
+  const outBuf = await loaded.zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 9 } });
   fs.writeFileSync(outPath, outBuf);
-  recordBundledVersion('forever-chatguard', await readTocVersion(zip, 'ForeverChatGuard/ForeverChatGuard.toc'), buf.sourceUrl);
+  recordBundledVersion('forever-chatguard', await readTocVersion(loaded.zip, 'ForeverChatGuard/ForeverChatGuard.toc'), loaded.sourceUrl);
   console.log(`[✓] forever-chatguard.zip generated (${(outBuf.length / (1024 * 1024)).toFixed(2)} MB)`);
 }
 
