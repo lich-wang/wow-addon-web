@@ -4,12 +4,12 @@
     "source": "https://edge.forgecdn.net/files/10022/794/Bagnon-12.1.16.zip"
   },
   "blackthornes-tradeskills": {
-    "version": "v1.70.0",
-    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.70.0/Blackthornes_TS-v1.70.0-forever.zip"
+    "version": "v1.71.0",
+    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.71.0/Blackthornes_TS-v1.71.0-forever.zip"
   },
   "dungeonsforever": {
-    "version": "v2.2.41",
-    "source": "https://edge.forgecdn.net/files/10156/308/DungeonsForever2.2.41.zip"
+    "version": "v2.2.45",
+    "source": "https://edge.forgecdn.net/files/10183/346/DungeonsForever2.2.45.zip"
   },
   "fogger": {
     "version": "v3.3.1",
@@ -24,8 +24,8 @@
     "source": "https://github.com/parnic/ice-hud/releases/download/v1.17.34/IceHUD-v1.17.34.zip"
   },
   "layer-anarchy": {
-    "version": "v0.2.6",
-    "source": "https://github.com/srhinos/LayerAnarchy/releases/download/v0.2.6/LayerAnarchy-v0.2.6-forever.zip"
+    "version": "v0.2.7",
+    "source": "https://github.com/srhinos/LayerAnarchy/releases/download/v0.2.7/LayerAnarchy-v0.2.7-forever.zip"
   },
   "lueur": {
     "version": "v2.2.1",
@@ -44,8 +44,8 @@
     "source": "https://github.com/Goblin-Engineering-Company/SBF/releases/download/2026.12.01.1/SBF-2026.12.01.1.zip"
   },
   "spellactivationoverlay": {
-    "version": "v3.1.3",
-    "source": "https://github.com/ennvina/spellactivationoverlay/releases/download/v3.1.3/SpellActivationOverlay-3.1.3-universal.zip"
+    "version": "v3.1.4",
+    "source": "https://github.com/ennvina/spellactivationoverlay/releases/download/v3.1.4/SpellActivationOverlay-3.1.4-universal.zip"
   },
   "wowf": {
     "version": "v1.2.68 + DB v2026.11.20",
