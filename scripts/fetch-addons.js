@@ -12,6 +12,7 @@ import { buildChunkManifest, chunkBuffer } from './openmap-chunks.js';
 import { patchForeverMouseTooltip } from './locales/tooltip.js';
 import { patchFogger } from './locales/fogger.js';
 import { patchLayerAnarchy } from './locales/layerAnarchy.js';
+import { patchForeverChatGuard } from './locales/foreverChatGuard.js';
 import {
   applyTextPatches,
   btDisplayPatches,
@@ -1123,7 +1124,41 @@ async function processLayerAnarchy() {
 }
 
 // ---------------------------------------------------------------------------
-// 13. 巫妖王的无限百科 (Offline In-Game Guide for WoW Forever)
+// 13. Forever ChatGuard (Public Chat Spam & Noise Filter for WoW Forever)
+// ---------------------------------------------------------------------------
+async function processForeverChatGuard() {
+  let url = 'https://github.com/DoctorB/forever-chatguard/releases/download/v1.2.1/ForeverChatGuard-v1.2.1.zip';
+  const latestGithub = await getLatestGitHubRelease(
+    'DoctorB/forever-chatguard',
+    name => /^ForeverChatGuard-.*\.zip$/i.test(name)
+  );
+  if (latestGithub?.url) {
+    url = latestGithub.url;
+  } else {
+    const latestCf = await getLatestCurseForgeFile(
+      1744553,
+      (name, file) =>
+        /^ForeverChatGuard-.*\.zip$/i.test(name) &&
+        (!Array.isArray(file?.gameVersionTypeIds) || file.gameVersionTypeIds.includes(FOREVER_GAME_VERSION_TYPE_ID))
+    );
+    if (latestCf?.url) url = latestCf.url;
+  }
+
+  const outPath = path.join(OUTPUT_DIR, 'forever-chatguard.zip');
+  const buf = await downloadBuffer(url, 'forever-chatguard.zip');
+  const zip = await JSZip.loadAsync(buf);
+
+  console.log('Injecting full zhCN localization for Forever ChatGuard...');
+  await patchForeverChatGuard(zip);
+
+  const outBuf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 9 } });
+  fs.writeFileSync(outPath, outBuf);
+  recordBundledVersion('forever-chatguard', await readTocVersion(zip, 'ForeverChatGuard/ForeverChatGuard.toc'), url);
+  console.log(`[✓] forever-chatguard.zip generated (${(outBuf.length / (1024 * 1024)).toFixed(2)} MB)`);
+}
+
+// ---------------------------------------------------------------------------
+// 14. 巫妖王的无限百科 (Offline In-Game Guide for WoW Forever)
 // ---------------------------------------------------------------------------
 async function processWoWF(questieDbBuf = null) {
   const { zip, source } = await buildWoWFAddon(OUTPUT_DIR, UPSTREAM_CACHE_DIR, getHeadersForUrl, questieDbBuf);
@@ -1276,6 +1311,13 @@ async function main() {
     console.log(describeHosting(verifyAddonHosting({ ids: ['layer-anarchy'], addonsDir: OUTPUT_DIR })));
     return;
   }
+  if (onlyArg === 'forever-chatguard' || onlyArg === 'foreverchatguard' || onlyArg === 'chatguard') {
+    await processForeverChatGuard();
+    await finalizeBundledTocs(['forever-chatguard.zip']);
+    writeBundledVersions();
+    console.log(describeHosting(verifyAddonHosting({ ids: ['forever-chatguard'], addonsDir: OUTPUT_DIR })));
+    return;
+  }
 
   console.log('=== Fetching & Bundling Curated Addons for wow.lich.tech ===');
   await ensureClientBinaries();
@@ -1291,12 +1333,13 @@ async function main() {
   await processSpellActivationOverlay();
   await processFogger();
   await processLayerAnarchy();
+  await processForeverChatGuard();
   await processWoWF(questieDbBuf);
   await finalizeBundledTocs();
   writeBundledVersions();
   // 硬约束：每个插件的安装包都必须能在 public/ 下找到，绝不允许线上回退到外部下载源
   console.log(describeHosting(verifyAddonHosting({ ids: Object.keys(bundledVersions), addonsDir: OUTPUT_DIR })));
-  console.log('=== All 13 Addons successfully bundled & localized into public/addons/ ===');
+  console.log('=== All 14 Addons successfully bundled & localized into public/addons/ ===');
 }
 
 main().catch(err => {
