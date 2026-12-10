@@ -86,19 +86,37 @@ function writeUpstreamCache(cacheName, buf, sourceUrl, releaseTag) {
   const cachePath = path.join(UPSTREAM_CACHE_DIR, safeName);
   const tagPath = `${cachePath}.tag`;
   const sourcePath = `${cachePath}.source`;
+  const suffix = `.tmp-${process.pid}-${Date.now()}`;
+  const cacheTmp = `${cachePath}${suffix}`;
+  const tagTmp = `${tagPath}${suffix}`;
+  const sourceTmp = `${sourcePath}${suffix}`;
   try {
     fs.mkdirSync(UPSTREAM_CACHE_DIR, { recursive: true });
-    if (fs.existsSync(sourcePath)) fs.unlinkSync(sourcePath);
-    if (fs.existsSync(tagPath)) fs.unlinkSync(tagPath);
-    fs.writeFileSync(cachePath, buf);
+    // 先将新缓存及配套元数据写入临时文件，全部落盘后再替换旧文件，避免写入中途失败截断原缓存
+    fs.writeFileSync(cacheTmp, buf);
     if (sourceUrl) {
-      fs.writeFileSync(sourcePath, sourceUrl, 'utf-8');
+      fs.writeFileSync(sourceTmp, sourceUrl, 'utf-8');
     }
     if (releaseTag) {
-      fs.writeFileSync(tagPath, releaseTag, 'utf-8');
+      fs.writeFileSync(tagTmp, releaseTag, 'utf-8');
+    }
+    fs.renameSync(cacheTmp, cachePath);
+    if (sourceUrl) {
+      fs.renameSync(sourceTmp, sourcePath);
+    } else {
+      fs.rmSync(sourcePath, { force: true });
+    }
+    if (releaseTag) {
+      fs.renameSync(tagTmp, tagPath);
+    } else {
+      fs.rmSync(tagPath, { force: true });
     }
   } catch (cacheErr) {
     console.warn(`[Warn] Failed to update upstream cache ${cachePath}: ${cacheErr.message}`);
+  } finally {
+    fs.rmSync(cacheTmp, { force: true });
+    fs.rmSync(sourceTmp, { force: true });
+    fs.rmSync(tagTmp, { force: true });
   }
 }
 
@@ -1152,7 +1170,7 @@ async function processForeverChatGuard() {
   // 全部通过后再写入上游缓存，避免 HTTP 200 错误页或残包污染有效缓存。
   async function tryLoadCandidate(candidateUrl) {
     const rawBuf = await downloadBuffer(candidateUrl);
-    const parsedZip = await JSZip.loadAsync(rawBuf);
+    const parsedZip = await JSZip.loadAsync(rawBuf, { checkCRC32: true });
     console.log('Injecting full zhCN localization for Forever ChatGuard...');
     await patchForeverChatGuard(parsedZip);
     writeUpstreamCache(cacheName, rawBuf, candidateUrl);
