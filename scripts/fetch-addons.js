@@ -74,11 +74,40 @@ const UPSTREAM_CACHE_DIR = path.resolve('.cache/upstream-addons');
 const FOREVER_GAME_VERSION_TYPE_ID = 88568;
 
 /**
+ * 将上游原始包写入本地缓存，连带记录来源地址与可选 Release 标签
+ * @param {string} cacheName - 缓存文件名（如 bagnon.zip）
+ * @param {Buffer} buf - 原始压缩包数据
+ * @param {string} [sourceUrl] - 来源地址
+ * @param {string} [releaseTag] - Release 标签
+ */
+function writeUpstreamCache(cacheName, buf, sourceUrl, releaseTag) {
+  const safeName = cacheName ? path.basename(cacheName) : null;
+  if (!safeName) return;
+  const cachePath = path.join(UPSTREAM_CACHE_DIR, safeName);
+  const tagPath = `${cachePath}.tag`;
+  const sourcePath = `${cachePath}.source`;
+  try {
+    fs.mkdirSync(UPSTREAM_CACHE_DIR, { recursive: true });
+    if (fs.existsSync(sourcePath)) fs.unlinkSync(sourcePath);
+    if (fs.existsSync(tagPath)) fs.unlinkSync(tagPath);
+    fs.writeFileSync(cachePath, buf);
+    if (sourceUrl) {
+      fs.writeFileSync(sourcePath, sourceUrl, 'utf-8');
+    }
+    if (releaseTag) {
+      fs.writeFileSync(tagPath, releaseTag, 'utf-8');
+    }
+  } catch (cacheErr) {
+    console.warn(`[Warn] Failed to update upstream cache ${cachePath}: ${cacheErr.message}`);
+  }
+}
+
+/**
  * 安全下载远程二进制 Buffer，成功时缓存原始上游包（及可选的 Release 标签），失败时回退到原始上游包缓存
  * @param {string} url - 远程文件下载地址
  * @param {string} [cacheName] - 原始上游包缓存文件名（如 bagnon.zip），不传则不缓存/不回退
  * @param {string} [releaseTag] - 与本次下载对应的 Release 标签，成功时随缓存一并保存，回退时挂在返回 Buffer 的 releaseTag 属性上
- * @returns {Promise<Buffer & { releaseTag?: string }>} 下载完成或读取回退的二进制数据
+ * @returns {Promise<Buffer & { releaseTag?: string, sourceUrl?: string }>} 下载完成或读取回退的二进制数据
  */
 async function downloadBuffer(url, cacheName, releaseTag, signal) {
   const SafeName = cacheName ? path.basename(cacheName) : null;
@@ -108,22 +137,7 @@ async function downloadBuffer(url, cacheName, releaseTag, signal) {
     throw e;
   }
 
-  if (cachePath) {
-    try {
-      fs.mkdirSync(UPSTREAM_CACHE_DIR, { recursive: true });
-      if (sourcePath && fs.existsSync(sourcePath)) fs.unlinkSync(sourcePath);
-      if (tagPath && fs.existsSync(tagPath)) fs.unlinkSync(tagPath);
-      fs.writeFileSync(cachePath, buf);
-      if (sourcePath) {
-        fs.writeFileSync(sourcePath, url, 'utf-8');
-      }
-      if (tagPath && releaseTag) {
-        fs.writeFileSync(tagPath, releaseTag, 'utf-8');
-      }
-    } catch (cacheErr) {
-      console.warn(`[Warn] Failed to update upstream cache ${cachePath}: ${cacheErr.message}`);
-    }
-  }
+  writeUpstreamCache(cacheName, buf, url, releaseTag);
   if (releaseTag) buf.releaseTag = releaseTag;
   buf.sourceUrl = url;
   return buf;
@@ -1127,25 +1141,44 @@ async function processLayerAnarchy() {
 // 13. Forever ChatGuard (Public Chat Spam & Noise Filter for WoW Forever)
 // ---------------------------------------------------------------------------
 async function processForeverChatGuard() {
-  let url = 'https://github.com/DoctorB/forever-chatguard/releases/download/v1.2.1/ForeverChatGuard-v1.2.1.zip';
+  const fallbackUrl = 'https://github.com/DoctorB/forever-chatguard/releases/download/v1.2.1/ForeverChatGuard-v1.2.1.zip';
   const latestGithub = await getLatestGitHubRelease(
     'DoctorB/forever-chatguard',
     name => /^ForeverChatGuard-.*\.zip$/i.test(name)
   );
+
+  let buf = null;
   if (latestGithub?.url) {
-    url = latestGithub.url;
-  } else {
+    try {
+      buf = await downloadBuffer(latestGithub.url);
+      writeUpstreamCache('forever-chatguard.zip', buf, latestGithub.url);
+    } catch (err) {
+      console.warn(`[Warn] Forever ChatGuard GitHub asset download failed (${err.message}), trying CurseForge...`);
+    }
+  }
+
+  if (!buf) {
     const latestCf = await getLatestCurseForgeFile(
       1744553,
       (name, file) =>
         /^ForeverChatGuard-.*\.zip$/i.test(name) &&
         (!Array.isArray(file?.gameVersionTypeIds) || file.gameVersionTypeIds.includes(FOREVER_GAME_VERSION_TYPE_ID))
     );
-    if (latestCf?.url) url = latestCf.url;
+    if (latestCf?.url) {
+      try {
+        buf = await downloadBuffer(latestCf.url);
+        writeUpstreamCache('forever-chatguard.zip', buf, latestCf.url);
+      } catch (err) {
+        console.warn(`[Warn] Forever ChatGuard CurseForge asset download failed (${err.message}), falling back to default URL/cache...`);
+      }
+    }
+  }
+
+  if (!buf) {
+    buf = await downloadBuffer(fallbackUrl, 'forever-chatguard.zip');
   }
 
   const outPath = path.join(OUTPUT_DIR, 'forever-chatguard.zip');
-  const buf = await downloadBuffer(url, 'forever-chatguard.zip');
   const zip = await JSZip.loadAsync(buf);
 
   console.log('Injecting full zhCN localization for Forever ChatGuard...');
@@ -1153,7 +1186,7 @@ async function processForeverChatGuard() {
 
   const outBuf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 9 } });
   fs.writeFileSync(outPath, outBuf);
-  recordBundledVersion('forever-chatguard', await readTocVersion(zip, 'ForeverChatGuard/ForeverChatGuard.toc'), url);
+  recordBundledVersion('forever-chatguard', await readTocVersion(zip, 'ForeverChatGuard/ForeverChatGuard.toc'), buf.sourceUrl);
   console.log(`[✓] forever-chatguard.zip generated (${(outBuf.length / (1024 * 1024)).toFixed(2)} MB)`);
 }
 
