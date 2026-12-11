@@ -59,29 +59,36 @@ const PARTS_CONCURRENCY = Number(argValue('--parts-concurrency', '8'));
 const LOCAL_WIKI_DIR = path.join(ROOT, 'public/wiki');
 
 /**
- * 本次运行的缓存穿透 token：清单/首页这类「版本号未知」的资源用它兜底，
- * 至少保证不会命中上一次巡检留下的缓存键。
+ * 本次运行的缓存穿透 token。每次进程启动都不同，所以巡检永远打不到上一次留下的缓存键。
  */
-const RUN_NONCE = process.env.LIVE_CHECK_NONCE || String(Date.now());
+const RUN_NONCE = process.env.LIVE_CHECK_NONCE || `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+let nonceSeq = 0;
+/** 生成一个新的穿透 token（重试时要换，同名 URL 会重新命中缓存） */
+export function nextCacheToken() {
+  nonceSeq += 1;
+  return `${RUN_NONCE}-${nonceSeq}`;
+}
 
 /**
  * 给「内容会随部署变化」的资源拼上缓存穿透参数。
  *
- * 背景：`public/_headers` 里给 `/addons/*.zip` 写的是 `max-age=0, must-revalidate`，
+ * 背景：`public/_headers` 给 `/addons/*.zip` 写的是 `max-age=0, must-revalidate`，
  * 但 Cloudflare 边缘实际按 4 小时缓存（实测 `cache-control: public, max-age=14400`、
- * `cf-cache-status: HIT`），而且**请求头里的 Cache-Control / Pragma 改不了边缘命中结果**。
- * 只有不同的 URL 才会被当成不同的缓存键，所以统一用查询参数穿透：
- *   - 版本号已知时用 `v=<version>`，与前端 `withVersionQuery()` 的口径一致；
- *   - 版本号未知时用 `cb=<RUN_NONCE>`。
+ * `cf-cache-status: HIT`），且**请求头里的 Cache-Control / Pragma 改不了边缘命中结果**。
+ * 只有不同的 URL 才是不同的缓存键。
+ *
+ * 为什么不复用前端的 `?v=<version>`：那是**正式下载地址**。部署刚完成、边缘还在回
+ * 旧内容的那几十秒里，若巡检用 `?v=<新版本>` 请求，会把旧包写进这个键，用户随后用
+ * 同一 URL 下载 4 小时内都会拿到旧包（缓存投毒）。所以巡检只用一次性 nonce，
+ * 既保证读到回源真内容，又绝不写入任何会被用户复用的缓存键。
  *
  * @param {string} url - 原始 URL（可以已带查询串）
- * @param {string} [version] - 期望版本号；已知就传，未知留空
- * @returns {string} 加好缓存穿透参数的 URL
+ * @returns {string} 加好一次性穿透参数的 URL
  */
-export function withCacheBuster(url, version) {
+export function withCacheBuster(url) {
   const sep = url.includes('?') ? '&' : '?';
-  const token = version ? `v=${encodeURIComponent(version)}` : `cb=${RUN_NONCE}`;
-  return `${url}${sep}${token}`;
+  return `${url}${sep}cb=${encodeURIComponent(nextCacheToken())}`;
 }
 
 const checks = [];
@@ -92,12 +99,17 @@ const record = (name, ok, detail = '') => {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** 带重试的请求：Pages 部署后 CDN 有几秒到几十秒传播延迟；4xx 直接放弃，避免把真 404 拖成超时 */
-async function fetchWithRetry(url, { method = 'GET', attempts = RETRIES, timeoutMs = 180000 } = {}) {
+/**
+ * 带重试的请求：Pages 部署后 CDN 有几秒到几十秒传播延迟；4xx 直接放弃，避免把真 404 拖成超时。
+ * `cacheBust: true` 时每次尝试都换一个新的穿透 token —— 否则重试打的是同一个缓存键，
+ * 边缘若已缓存了旧内容，重试多少次都还是旧的。
+ */
+async function fetchWithRetry(url, { method = 'GET', attempts = RETRIES, timeoutMs = 180000, cacheBust = false } = {}) {
   let lastErr;
   for (let i = 1; i <= attempts; i++) {
+    const target = cacheBust ? withCacheBuster(url) : url;
     try {
-      const res = await fetch(url, { method, redirect: 'follow', signal: AbortSignal.timeout(timeoutMs) });
+      const res = await fetch(target, { method, redirect: 'follow', signal: AbortSignal.timeout(timeoutMs) });
       if (res.status >= 400 && res.status < 500 && res.status !== 429) {
         throw Object.assign(new Error(`HTTP ${res.status}`), { fatal: true });
       }
@@ -112,8 +124,9 @@ async function fetchWithRetry(url, { method = 'GET', attempts = RETRIES, timeout
   throw lastErr;
 }
 
-async function fetchBuf(url, opts) {
-  const res = await fetchWithRetry(url, opts);
+/** 默认就带穿透：本站资源全部走边缘缓存，裸 URL 不可信 */
+async function fetchBuf(url, opts = {}) {
+  const res = await fetchWithRetry(url, { cacheBust: true, ...opts });
   return { buf: Buffer.from(await res.arrayBuffer()), headers: res.headers };
 }
 
@@ -218,14 +231,14 @@ async function inspectZip(buf) {
 async function checkSiteEntry() {
   const name = '首页可访问且引用的 JS bundle 可下载';
   try {
-    const { buf } = await fetchBuf(withCacheBuster(`${BASE}/`));
+    const { buf } = await fetchBuf(`${BASE}/`);
     const html = buf.toString('utf8');
     const src = /<script[^>]+src="([^"]*assets\/[^"]+\.js)"/i.exec(html)?.[1];
     if (!src) return record(name, false, '首页未引用 assets/*.js');
     const url = src.startsWith('http') ? src : `${BASE}${src.startsWith('/') ? '' : '/'}${src}`;
-    // assets/* 是内容寻址（文件名带 hash）且声明了 immutable，本身不需要穿透；
-    // 仍加一次 cb，防止同名 bundle 在滚动发布期间被旧 HTML 指向。
-    const { buf: js } = await fetchBuf(withCacheBuster(url));
+    // assets/* 是内容寻址（文件名带 hash）且 immutable，理论上无需穿透；
+    // 但滚动发布期间旧 HTML 可能指向已删的 bundle，穿透能立刻暴露而不是读到缓存。
+    const { buf: js } = await fetchBuf(url);
     record(name, js.length > 10000, `${path.basename(src)} ${(js.length / 1024).toFixed(0)} KB`);
   } catch (err) {
     record(name, false, err.message);
@@ -238,9 +251,8 @@ async function checkAddonZips(manifest) {
     const name = `${id}.zip 可下载且完整`;
     const expected = manifest[id]?.version || '';
     try {
-      // 关键：按版本号穿透边缘缓存，否则会拿 4 小时前的旧包，把「刚部署成功」误判成
-      // 「线上还是旧版本」。见 withCacheBuster 的注释。
-      const { buf, headers } = await fetchBuf(withCacheBuster(`${BASE}/addons/${id}.zip`, expected));
+      // fetchBuf 默认带一次性 nonce 穿透边缘缓存；不能用 ?v=<版本>，见 withCacheBuster 注释。
+      const { buf, headers } = await fetchBuf(`${BASE}/addons/${id}.zip`);
       if (buf.length === 0) throw new Error('响应 0 字节');
       const ct = headers.get('content-type') || '';
       if (/^text\/html/i.test(ct)) throw new Error(`返回 HTML 而非 ZIP（content-type=${ct}）`);
@@ -269,11 +281,7 @@ async function checkOpenMapParts(manifest) {
   let live;
   try {
     // parts.json 是「指向当前版本」的清单，最容易被 4 小时边缘缓存卡住，必须穿透。
-    const partsUrl = withCacheBuster(
-      `${BASE}/addons/openmap/parts.json`,
-      expectedEntry.version
-    );
-    live = JSON.parse((await fetchBuf(partsUrl)).buf.toString('utf8'));
+    live = JSON.parse((await fetchBuf(`${BASE}/addons/openmap/parts.json`)).buf.toString('utf8'));
   } catch (err) {
     return record('openmap parts.json 可下载', false, err.message);
   }
@@ -332,7 +340,7 @@ async function checkWikiAssets() {
   const name = COMPARE_LOCAL ? '/wiki/*.lua 可下载且与清单/本地构建一致' : '/wiki/*.lua 可下载且与清单自洽';
   let manifest;
   try {
-    manifest = JSON.parse((await fetchBuf(withCacheBuster(`${BASE}/wiki/.manifest.json`))).buf.toString('utf8'));
+    manifest = JSON.parse((await fetchBuf(`${BASE}/wiki/.manifest.json`)).buf.toString('utf8'));
   } catch (err) {
     return record(name, false, `.manifest.json 获取失败：${err.message}`);
   }
@@ -343,8 +351,7 @@ async function checkWikiAssets() {
   const problems = [];
   for (const file of outputs) {
     try {
-      // 文件名不带 hash，靠 manifest 里的 sha256 做穿透：内容变了 URL 就变。
-      const { buf } = await fetchBuf(withCacheBuster(`${BASE}/wiki/${file}`, manifest.outputs[file]));
+      const { buf } = await fetchBuf(`${BASE}/wiki/${file}`);
       if (buf.length < 1000) {
         problems.push(`${file} 只有 ${buf.length} 字节`);
         continue;
@@ -372,7 +379,7 @@ async function checkWikiAssets() {
 async function checkDesktopClient() {
   let info;
   try {
-    info = JSON.parse((await fetchBuf(withCacheBuster(`${BASE}/downloads/client-version.json`))).buf.toString('utf8'));
+    info = JSON.parse((await fetchBuf(`${BASE}/downloads/client-version.json`)).buf.toString('utf8'));
   } catch (err) {
     return record('/downloads/client-version.json 可下载', false, err.message);
   }
@@ -386,7 +393,12 @@ async function checkDesktopClient() {
     if (!rel) continue;
     const name = `${path.basename(rel)} 可下载`;
     try {
-      const res = await fetchWithRetry(`${BASE}${rel}`, { method: 'HEAD', attempts: 3, timeoutMs: 60000 });
+      const res = await fetchWithRetry(`${BASE}${rel}`, {
+        method: 'HEAD',
+        attempts: 3,
+        timeoutMs: 60000,
+        cacheBust: true,
+      });
       const len = Number(res.headers.get('content-length'));
       const expect = Number(info[sizeKey]);
       const ok = !Number.isFinite(expect) || !Number.isFinite(len) || len === expect;

@@ -1,15 +1,15 @@
 {
   "bagnon": {
-    "version": "v12.1.17",
-    "source": "https://edge.forgecdn.net/files/10194/600/Bagnon-12.1.17.zip"
+    "version": "v12.1.18",
+    "source": "https://edge.forgecdn.net/files/10214/741/Bagnon-12.1.18.zip"
   },
   "blackthornes-tradeskills": {
     "version": "v1.73.0",
     "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.73.0/Blackthornes_TS-v1.73.0-forever.zip"
   },
   "dungeonsforever": {
-    "version": "v2.2.48",
-    "source": "https://edge.forgecdn.net/files/10195/50/DungeonsForever2.2.48.zip"
+    "version": "v2.2.50",
+    "source": "https://edge.forgecdn.net/files/10214/16/DungeonsForever2.2.50.zip"
   },
   "fogger": {
     "version": "v3.3.1",
