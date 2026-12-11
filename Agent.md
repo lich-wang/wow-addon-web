@@ -1,6 +1,6 @@
 # Agent 协作与研发交付规范 (Agent.md)
 
-本文档定义了本仓库（`wow-addon-web`）中 AI Agent 与开发者的协作规范、分支管理策略、Issue 关联要求及 CodeRabbit AI 代码审查流程。所有参与本项目的 Agent 和开发者必须严格遵守本规范。
+本文档定义了本仓库（`wow-addon-web`）中 AI Agent 与开发者的协作规范、分支管理策略、Issue 关联要求及代码自审与 CI 门禁合入流程。所有参与本项目的 Agent 和开发者必须严格遵守本规范。
 
 ---
 
@@ -8,10 +8,10 @@
 - [一、核心准则](#一核心准则)
 - [二、分支管理规范](#二分支管理规范)
 - [三、Issue 关联规范](#三issue-关联规范)
-- [四、CodeRabbit AI 审查规范](#四coderabbit-ai-审查规范)
+- [四、代码自审与可选 AI 审查规范](#四代码自审与可选-ai-审查规范)
 - [五、标准研发流程 (端到端)](#五标准研发流程-端到端)
 - [六、质量门禁与 CI/CD 机制](#六质量门禁与-cicd-机制)
-- [七、CodeRabbit 状态检查与常见问题排查](#七coderabbit-状态检查与常见问题排查)
+- [七、CI 检查与常见问题排查](#七ci-检查与常见问题排查)
 - [八、PR 提交、审核跟踪与合并标准流程](#八pr-提交审核跟踪与合并标准流程)
 - [九、桌面端与本地助手安装链路硬性约束](#九桌面端与本地助手安装链路硬性约束)
 
@@ -21,9 +21,9 @@
 
 1. **零直接推送**：严禁直接向 `main` 分支推送或提交代码，所有代码必须通过 Pull Request (PR) 合入。
 2. **Issue 驱动**：每个 PR 必须明确关联一个已存在的真实 GitHub Issue，杜绝无据可依的代码改动。
-3. **AI 审核门禁与审查闭环**：每个 PR 必须由 CodeRabbit AI 进行全量代码评审。**严禁在 CodeRabbit 意见处理完毕之前汇报完成或合入 PR**！必须逐条处理所有 Review 意见（若存在澄清性或不适用的意见，须在 PR 讨论中说明充分理由并在达成结论后 Resolve），确认所有代码讨论线程（Conversations）标记为 Resolved，且最新提交已完成有效审查且 CodeRabbit 正式审查状态为 **Approved**（Status Check 的 Success 仅代表检查流水线完成，不得作为 Approved 的替代条件），方可合入。
+3. **自审与 CI 门禁闭环**：Agent 须在提交 PR 前后对全部改动完成逐行自审（包括逻辑正确性、边界条件、安全隐患与规范一致性），确保全部本地校验与 GitHub Actions CI 检查通过，且所有代码讨论线程（Conversations）标记为 Resolved（无未解除的 `CHANGES_REQUESTED`）后，即可自动执行合并。
 4. **自测通过**：在提交 PR 前，本地必须通过构建与代码规范检查（`npm run lint` & `npm run build`）。
-5. **严禁绕过门禁**：严禁任何人或 Agent 通过修改分支保护设置、临时剔除 Required Checks 等手段强行合入未完成审查的代码。
+5. **严禁绕过门禁**：严禁任何人或 Agent 通过修改分支保护设置、临时剔除 Required Checks 等手段强行合入未通过检查的代码。
 
 ---
 
@@ -76,21 +76,21 @@
 
 ---
 
-## 四、CodeRabbit AI 审查规范
+## 四、代码自审与可选 AI 审查规范
 
-本项目接入 CodeRabbit AI 作为自动化代码评审员。
+本仓库默认采用 **Agent 严格自审 + GitHub Actions 自动化检查** 作为合入门禁；CodeRabbit AI 仅保留为可选手动辅助工具，不再作为阻塞合入的必需条件。
 
-### 1. 配置文件
-仓库根目录包含 `.coderabbit.yaml`：
-- **审查语言**：全中文输出 (`language: "zh-CN"`)。
-- **审查概要**：生成高阶变更摘要与 Walkthrough 导读。
-- **阻塞性工作流 (`request_changes_workflow: true`)**：当 CodeRabbit 发现代码中存在风险、缺失或可改进项时，会以官方 **Request Changes** 状态阻断 PR 合入；当开发者修复代码并重新推送后，CodeRabbit 自动复审通过才会转为 **Approved**。
-- **状态检查**：CodeRabbit 会自动在 PR 中生成名为 `CodeRabbit` 的 Commit Status Check，作为 GitHub 分支保护的必需检查项。
+### 1. Agent 自审清单
+在提交与合并 PR 前，Agent 必须对照以下清单完成全量自审：
+- **正确性与边界条件**：覆盖空值、失败回退、缓存一致性、并发/路径安全与类型契约。
+- **变更范围与可读性**：无重复逻辑、无无关改动或临时残留文件，函数职责清晰、注释说明非显而易见的意图。
+- **本地验证**：前端/脚本改动通过 `npm run lint` 与 `npm run build`；涉及特定模块时同步通过 `npm run test:tocs`、`npm run test:chunks`、`npm run test:zip`、`npm run test:agent`、`npm run sim:wowf` 或 `cargo test`。
 
-### 2. 交互式审查与对话
-- 开发者与 Agent 可在 PR 评论中直接 `@coderabbitai` 进行交互（例如请求重新审查、询问重构建议或澄清问题）。
-- 当向分支追加提交时，CodeRabbit 会自动触发增量复审并更新状态。
-- **审查闭环要求**：在向用户汇报任务完成之前，必须确认最新提交已完成有效审查、CodeRabbit 的所有审查意见已逐条处理（对于澄清性或不适用的意见，允许在讨论中说明明确理由并在达成共识后将对应 conversation 标记为 Resolved）、所有代码讨论线程（Conversations）标记为 Resolved，且 CodeRabbit 的正式审查状态转为 **Approved**（Status Check 的 Success 仅代表检查流水线执行完成，不得用它替代 Approved 验收）。严禁提前汇报或以任何方式绕过。
+### 2. 可选 CodeRabbit AI 配置（`.coderabbit.yaml`）
+仓库根目录保留 `.coderabbit.yaml`（中文评审语言 `language: "zh-CN"`）：
+- `reviews.request_changes_workflow: false`：不发起阻塞合入的 `CHANGES_REQUESTED`。
+- `reviews.auto_review.enabled: false`：PR 打开或推送时不再自动触发审查，避免受免费配额限流阻塞交付。
+- 如开发者或 Agent 需要额外第二视角意见，可在 PR 评论区手动发送 `@coderabbitai full review`；若存在有效建议须逐条修复或说明后将对应 conversation 标记为 Resolved。
 
 ---
 
@@ -102,26 +102,22 @@
 flowchart TD
     A["1. 确认 / 创建 GitHub Issue"] --> B["2. 拉取最新 main 分支"]
     B --> C["3. 创建特性分支 (feat/* 或 fix/*)"]
-    C --> D["4. 编码修改与本地自测 (npm run lint / build)"]
+    C --> D["4. 编码修改、Agent 自审与本地自测 (npm run lint / build)"]
     D --> E["5. 提交代码并推送到远端特性分支"]
     E --> F["6. 发起 PR (描述中填写 Fixes #xxx)"]
-    F --> G{"7. CI 与 AI 门禁检查"}
-    G -->|"check-linked-issue"| H["PR Check CI 通过 (Success)"]
-    G -->|"CodeRabbit 自动评审"| I["CodeRabbit 审查运行"]
-    I --> J{"审查是否实际完成且覆盖有效?"}
-    J -->|"被跳过 / 限流"| L["排查原因并在 PR 评论中触发 @coderabbitai full review"]
-    L --> I
-    J -->|"审查完成无阻塞问题"| M["CodeRabbit 审查通过 (Success)"]
-    H --> N{"全部 Checks 通过 & 审查确认无误?"}
-    M --> N
-    N -->|Yes| O["8. Squash and Merge 合入 main"]
-    N -->|No| P["9. 根据反馈修改代码并重新 Push"]
+    F --> G{"7. GitHub Actions CI 门禁检查"}
+    G -->|"check-linked-issue"| H["Issue 关联校验通过 (Success)"]
+    G -->|"lint / build / tests"| I["全部自动化测试通过 (Success)"]
+    H --> N{"全部 Required Checks 通过 & 无未解决对话?"}
+    I --> N
+    N -->|Yes| O["8. Squash and Merge 自动合入 main"]
+    N -->|No| P["9. 修复问题并重新 Push"]
     P --> G
 ```
 
 > [!IMPORTANT]
-> **合并前确认审查实际完成**：
-> GitHub 分支保护可能会将跳过（Skipped）或限流（Rate-limited）状态视为检查通过。因此在点击合并前，必须人工或流程确认 CodeRabbit **实际完成了有效审查**，且没有遗留的高风险待解决评论。若审查被跳过，可在 PR 中评论 `@coderabbitai full review` 重新触发。
+> **合并前确认**：
+> 合并前须核对 PR 最新提交（`headRefOid`）上所有 GitHub Actions 检查均已真正运行并通过（非跳过或失败），且不存在未解决的评审对话（`reviewThreads` 全部 `isResolved: true`）或未解除的 `CHANGES_REQUESTED`。
 
 ### 详细步骤命令示范
 
@@ -134,7 +130,7 @@ git pull origin main
 # 步骤 2：创建特性分支
 git checkout -b feat/add-addon-search
 
-# 步骤 3：完成编码开发后本地自查
+# 步骤 3：完成编码开发、逐行自审与本地自查
 npm run lint
 npm run build
 
@@ -161,28 +157,20 @@ git push origin feat/add-addon-search
 | **本地防护** | 禁止 Push 到 main | `.githooks/pre-push` 钩子拦截 | 本地直接退出并提示切分支 |
 | **远端第一道门禁** | PR 必须关联有效 Issue | GitHub Action (`check-linked-issue`) | CI 标红，阻断合入 |
 | **远端第二道门禁** | 代码行评审意见必须完全解决 | GitHub 原生 `required_conversation_resolution: true` | 有未 Resolved 对话时硬性锁死合并按钮 |
-| **远端第三道门禁** | CodeRabbit 阻塞性审查与变更验收 | GitHub App Status Check (`CodeRabbit`) + `request_changes_workflow: true` | 检测到缺陷时发起 Request Changes，阻断合并直至修复并 Approved |
-| **远端保护策略** | 禁止直接推送到 main 并严格执行管理员限制 | GitHub Branch Protection Rule (`enforce_admins: true`) | 远端直接拒绝直接 Push |
+| **远端第三道门禁** | GitHub Actions 全量质量校验 | `luacheck`、`wow-ui-simulator` (`lint` / `build` / `sim:wowf`)、`bundled-tocs`、`openmap-chunks`、`zip-splitter` (`test:zip` / `test:agent`)、`rust-bridge-check` (`cargo test`) | 任一工作流失败则禁止合入，须修复后重试 |
+| **远端保护策略** | 禁止直接推送到 main 并严格执行管理员限制 | GitHub Branch Protection Rule (`enforce_admins: true`) | 远端直接拒绝直接 Push（若分支保护另勾选了其他必需检查，须一并满足） |
 
 ---
 
-## 七、CodeRabbit 状态检查与常见问题排查
+## 七、CI 检查与常见问题排查
 
-### 1. 确认 CodeRabbit 是否已安装到本仓库
-- 访问：[CodeRabbit GitHub App 安装页面](https://github.com/apps/coderabbitai)
-- 检查 `Repository access` 是否已包含 `lich-wang/wow-addon-web`。
-- 若尚未授权本仓库，请点击 **Configure** 并添加 `lich-wang/wow-addon-web`。
-
-### 2. PR 中 CodeRabbit 检查一直处于 Pending 状态？
-- 正常情况下，CodeRabbit 在 PR 打开后 1~2 分钟内开始审查并发布评论。
-- 若状态检查未更新：
-  1. 检查 PR 是否为 Draft（草稿）状态（草稿 PR 默认不触发审查，需点击 "Ready for review"）。
-  2. 在 PR 评论区输入 `@coderabbitai full review` 即可手动强制触发全量审查。
-  3. 确认 `.coderabbit.yaml` 文件语法正确。
-
-### 3. CI 提示 "PR 未在描述中关联任何 Issue"？
+### 1. CI 提示 "PR 未在描述中关联任何 Issue"？
 - 检查 PR 描述（Description）是否含有有效的 Issue 编号（例如 `Fixes #12`）。注意：写在标题中不会生效。
 - 亦可在 PR 右侧边栏的 **Development** 分组中，手动搜索并勾选对应的 Issue。修改后重新触发工作流即可通过。
+
+### 2. 如需手动调用 CodeRabbit 辅助审查
+- 若需额外触发一次 CodeRabbit 审查，可在非 Draft 状态的 PR 评论区输入 `@coderabbitai full review`。
+- 若仓库当前分支保护仍保留了 CodeRabbit 必需检查或存在既有 `CHANGES_REQUESTED`，需等待审查完成或由仓库管理员在 GitHub 分支保护设置中调整 Required Status Checks。
 
 ---
 
@@ -192,16 +180,16 @@ git push origin feat/add-addon-search
 
 1. **确认/创建关联 Issue**：
    - 若暂无对应 Issue，先执行 `gh issue create --title "<标题>" --body "<说明>"` 获取 Issue 编号。
-2. **切分支与本地验证**：
+2. **切分支与本地自审验证**：
    - 从最新 `main` 切出工作分支（如 `fix/<topic>` 或 `feat/<topic>`），禁止直接向 `main` 提交或推送。
-   - 提交前执行本地校验（前端改动运行 `npm run lint && npm run build`）。
+   - 提交前完成逐行自审并执行本地校验（前端改动运行 `npm run lint && npm run build`，涉及特定模块时运行对应 `test:*` / `sim:wowf` / `cargo test`）。
 3. **推送分支并创建 PR**：
    - 推送分支并执行 `gh pr create`，**必须在 PR 描述（Description）中包含 `Fixes #<Issue编号>`**（写在标题中无效），以通过 `检查是否关联 Issue` 门禁。
-4. **持续跟踪 CI 与 CodeRabbit 审核**：
+4. **持续跟踪 CI 检查与评审状态**：
    - 开始检查前先记录当前 PR 的 head SHA（`gh pr view <PR编号> --json headRefOid -q .headRefOid`）。
-   - 使用 `gh pr checks <PR编号> --watch --interval 5` 跟踪 `检查是否关联 Issue`；该命令退出后需再次执行 `gh pr checks <PR编号>`，确认 `CodeRabbit` 检查已出现且状态为 `pass`（若尚未出现或仍为 `pending` 则继续等待）。
-   - 检查全部通过且 CodeRabbit 对记录的 head SHA 的正式评审状态为 `APPROVED` 后，重新读取当前 PR head SHA 并确认仍与检查前记录的 SHA 一致（若不一致说明有新提交，不得合并，须基于新 SHA 重新检查与审核）；仅在一致时使用该 SHA 执行合并。
-   - 若存在失败项或审核意见，使用 `gh pr view <PR编号> --json state,mergeStateStatus,reviewDecision,comments,reviews` 查看 PR 评论与评审摘要；若需排查行内评审对话的解决状态，请前往 PR 的 **Files changed** 页面查看或通过 GitHub GraphQL 查询 `reviewThreads.isResolved`。若 CodeRabbit 发起 `CHANGES_REQUESTED` 或存在未解决对话，须逐项修复并解决对应评审对话，等待重新审查通过。
+   - 使用 `gh pr checks <PR编号> --watch --interval 5` 跟踪全部 GitHub Actions CI 检查直至全部通过。
+   - 检查全部通过后，确认不存在未解决的行内评审对话（可通过 GitHub GraphQL 查询 `reviewThreads.isResolved`）且无未解除的 `CHANGES_REQUESTED`，同时重新读取当前 PR head SHA 并确认仍与检查前记录的 SHA 一致（若不一致说明有新提交，不得合并，须基于新 SHA 重新检查）；仅在一致时使用该 SHA 执行合并。
+   - 若存在失败项或评审意见，使用 `gh pr view <PR编号> --json state,mergeStateStatus,reviewDecision,comments,reviews` 或 `gh run view <RUN_ID> --log-failed` 查看详情，修复并解决对应对话后重新推送验证。
 5. **合并与部署确认**：
    - 所有检查通过且评审无阻塞后，执行 `gh pr merge <PR编号> --squash --delete-branch --match-head-commit <已检查的SHA>` 完成合并并清理远程分支，确保合并的是已通过检查的提交。
    - 切回本地主干并同步：`git checkout main && git pull`。

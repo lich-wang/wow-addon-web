@@ -27,6 +27,7 @@ export const REQUIRED_ADDON_IDS = [
   'blackthornes-tradeskills',
   'dungeonsforever',
   'fogger',
+  'forever-chatguard',
   'forever-mouse-tooltip',
   'icehud',
   'layer-anarchy',
