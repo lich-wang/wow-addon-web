@@ -68,7 +68,7 @@ export function luaString(value) {
 }
 
 /** 名字查询模块本身：让英文数据表在 zhCN 客户端显示中文 */
-const NAMES_MODULE = `-- Blackthornes Tradeskills -- Core/Names.lua
+export const NAMES_MODULE = `-- Blackthornes Tradeskills -- Core/Names.lua
 -- 名字表（英文 → 简体中文）：训练师、商人、飞行管理员、地区与城镇。
 --
 -- 上游把这些名字写在数据表里，不走 L 表，所以 zhCN.lua 里的名字条目查不到

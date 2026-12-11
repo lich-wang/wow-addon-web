@@ -508,7 +508,9 @@ async function processBlackthornes() {
 
   const outBuf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 9 } });
   fs.writeFileSync(outPath, outBuf);
-  recordBundledVersion('blackthornes-tradeskills', bundledVersion, url || buf.sourceUrl || '');
+  // 来源以真正取到数据的那次下载/缓存回退为准：Release 查询成功但 ZIP 下载失败时，
+  // downloadBuffer 返回的是旧缓存，它的 sourceUrl 才是包里内容的真实来源。
+  recordBundledVersion('blackthornes-tradeskills', bundledVersion, buf.sourceUrl || url || '');
   console.log(`[✓] blackthornes-tradeskills.zip generated (${(outBuf.length / (1024 * 1024)).toFixed(2)} MB)`);
 }
 
