@@ -4,8 +4,8 @@
     "source": "https://edge.forgecdn.net/files/10214/741/Bagnon-12.1.18.zip"
   },
   "blackthornes-tradeskills": {
-    "version": "v1.73.0",
-    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.73.0/Blackthornes_TS-v1.73.0-forever.zip"
+    "version": "v1.73.1",
+    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.73.1/Blackthornes_TS-v1.73.1-forever.zip"
   },
   "dungeonsforever": {
     "version": "v2.2.50",
@@ -36,7 +36,7 @@
     "source": "https://edge.forgecdn.net/files/10084/248/Lueur-2.2.1.zip"
   },
   "openmap": {
-    "version": "v0.8.17",
+    "version": "v0.8.18",
     "source": "/addons/openmap/parts.json"
   },
   "questie-forever": {
@@ -48,11 +48,11 @@
     "source": "https://github.com/Goblin-Engineering-Company/SBF/releases/download/2026.12.01.1/SBF-2026.12.01.1.zip"
   },
   "spellactivationoverlay": {
-    "version": "v3.1.4",
-    "source": "https://github.com/ennvina/spellactivationoverlay/releases/download/v3.1.4/SpellActivationOverlay-3.1.4-universal.zip"
+    "version": "v3.1.5",
+    "source": "https://github.com/ennvina/spellactivationoverlay/releases/download/v3.1.5/SpellActivationOverlay-3.1.5-universal.zip"
   },
   "wowf": {
-    "version": "v1.2.68 + DB v2026.11.20",
+    "version": "v1.2.69 + DB v2026.11.20",
     "source": "local-snapshot (DB v2026.11.20)"
   }
 }
