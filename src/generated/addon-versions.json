@@ -1,15 +1,15 @@
 {
   "bagnon": {
-    "version": "v12.1.16",
-    "source": "https://edge.forgecdn.net/files/10022/794/Bagnon-12.1.16.zip"
+    "version": "v12.1.17",
+    "source": "https://edge.forgecdn.net/files/10194/600/Bagnon-12.1.17.zip"
   },
   "blackthornes-tradeskills": {
-    "version": "v1.71.0",
-    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.71.0/Blackthornes_TS-v1.71.0-forever.zip"
+    "version": "v1.73.0",
+    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.73.0/Blackthornes_TS-v1.73.0-forever.zip"
   },
   "dungeonsforever": {
-    "version": "v2.2.45",
-    "source": "https://edge.forgecdn.net/files/10183/346/DungeonsForever2.2.45.zip"
+    "version": "v2.2.48",
+    "source": "https://edge.forgecdn.net/files/10195/50/DungeonsForever2.2.48.zip"
   },
   "fogger": {
     "version": "v3.3.1",
@@ -36,8 +36,8 @@
     "source": "/addons/openmap/parts.json"
   },
   "questie-forever": {
-    "version": "v12.19.0 + DB v1.1.12",
-    "source": "https://edge.forgecdn.net/files/10163/553/Questie-v12.19.0.zip + https://github.com/Questie/QuestieDB/releases/download/v1.1.12/QuestieDB-1.1.12-Forever.zip"
+    "version": "v12.19.1 + DB v1.1.13",
+    "source": "https://edge.forgecdn.net/files/10189/522/Questie-v12.19.1.zip + https://github.com/Questie/QuestieDB/releases/download/v1.1.13/QuestieDB-1.1.13-Forever.zip"
   },
   "sbf": {
     "version": "2026.12.01.1",
