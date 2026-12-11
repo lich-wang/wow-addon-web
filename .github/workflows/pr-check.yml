@@ -112,7 +112,7 @@ jobs:
           sudo luarocks install luacheck
 
       - name: Run luacheck on addons/WoWF
-        run: luacheck addons/WoWF/CraftArb.lua addons/WoWF/WoWF.lua --codes
+        run: luacheck addons/WoWF/CraftArb.lua addons/WoWF/BisGuide.lua addons/WoWF/WoWF.lua --codes
 
   wow-ui-simulator:
     name: WoW UI 模拟器自动化测试

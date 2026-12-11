@@ -91,6 +91,13 @@ local COMMON_COMMANDS = {
     note = "等同点击顶部「地下城百科」页签。",
   },
   {
+    title = "BiS 配装推荐",
+    category = "本百科 / 快捷入口",
+    code = "/wowf bis",
+    desc = "直达 BiS 配装页：结合当前职业、等级、天赋、专业与身上/背包/银行已有装备，计算评分差距并推荐下一个最值得获取的装备。",
+    note = "等同点击顶部「BiS配装」页签；打开过银行窗口一次后会顺带缓存银行装备避免重复推荐。",
+  },
+  {
     title = "第三方声望",
     category = "本百科 / 快捷入口",
     code = "/wowf rep",
@@ -170,6 +177,13 @@ local state = {
   merchantSellMode = "safe", -- 商人窗口一键全卖范围: "safe" | "unbound" | "all"
   repFilter = nil, -- 声望页筛选集合（nil = 全部，table = { [key] = true }）
   repFilterMode = "multi", -- 声望页筛选模式："multi" 多选 | "single" 单选
+  bisView = "recommend", -- BiS 配装页视图："recommend" 推荐优先 | "slots" 按部位全览 | "source" 按副本/来源聚合
+  bisBand = "auto", -- BiS 配装档位："auto" | "20" | "30" | "40" | "50" | "60" | "60-pvp"
+  bisSourceFilter = "all", -- BiS 来源过滤："all" | "dungeon" | "quest" | "craft" | "vendor" | "pvp"
+  bisProfMode = "auto", -- BiS 专业制造开关："auto" | "all" | "none"
+  bisHideDone = true, -- BiS 配装页是否隐藏已毕业部位
+  expandedBisSlots = {}, -- 已手动展开备选列表的 BiS 部位
+  webSpecIndex = nil, -- Web 百科临时指定的专精索引（不写入持久化 SavedVariables）
 }
 
 local PERSISTED_STATE_KEYS = {
@@ -198,6 +212,11 @@ local PERSISTED_STATE_KEYS = {
   "merchantSellMode",
   "repFilter",
   "repFilterMode",
+  "bisView",
+  "bisBand",
+  "bisSourceFilter",
+  "bisProfMode",
+  "bisHideDone",
 }
 
 local function NormalizeCraftProfession(val)
@@ -513,9 +532,12 @@ local function SyncPlayerCharacter(overrideLevel)
     state.classKey = resolvedClass
     state.faction = faction
     state.routeId = routeId
-    local detectedSpec = DetectActiveTalentSpec(resolvedClass)
     local clsData = Data.classes and Data.classes[resolvedClass]
-    if detectedSpec and clsData and clsData.specs and clsData.specs[detectedSpec] then
+    local webSpec = tonumber(state.webSpecIndex)
+    local detectedSpec = DetectActiveTalentSpec(resolvedClass)
+    if webSpec and clsData and clsData.specs and clsData.specs[webSpec] then
+      state.specIndex = webSpec
+    elseif detectedSpec and clsData and clsData.specs and clsData.specs[detectedSpec] then
       state.specIndex = detectedSpec
     elseif prevClass ~= resolvedClass or not state.specIndex or not (clsData and clsData.specs and clsData.specs[state.specIndex]) then
       state.specIndex = 1
@@ -4261,6 +4283,9 @@ local function HideUnusedCards(fromIndex)
       if CloseDropDownMenus then CloseDropDownMenus() end
     end
   end
+  if flipBuy.bisToolbar and state.activeTab ~= 10 then
+    flipBuy.bisToolbar:Hide()
+  end
 end
 
 local function LayoutCard(card, yOffset, titleText, bodyText, borderColor, bgColor, badgeText, actionLabel, actionCallback)
@@ -4360,6 +4385,11 @@ local CARD_THEMES = {
   prof      = { border = { 0.25, 0.55, 0.45, 0.85 }, bg = { 0.06, 0.11, 0.10, 0.92 } },
   news      = { border = { 0.9, 0.6, 0.2, 0.9 },    bg = { 0.12, 0.09, 0.05, 0.94 } },
   info      = { border = { 0.3, 0.35, 0.45, 0.85 }, bg = { 0.08, 0.10, 0.14, 0.92 } },
+  bisUrgent = { border = { 0.95, 0.35, 0.30, 0.95 }, bg = { 0.14, 0.06, 0.06, 0.94 } },
+  bisReady  = { border = { 0.0, 0.85, 0.70, 0.95 },  bg = { 0.05, 0.14, 0.14, 0.94 } },
+  bisHigh   = { border = { 0.95, 0.75, 0.20, 0.95 }, bg = { 0.12, 0.10, 0.05, 0.94 } },
+  bisDone   = { border = { 0.2, 0.80, 0.45, 0.85 },  bg = { 0.05, 0.12, 0.08, 0.92 } },
+  bisNormal = { border = { 0.3, 0.65, 0.95, 0.88 },  bg = { 0.06, 0.10, 0.15, 0.92 } },
 }
 
 local function CreateCardList(startY)
@@ -4835,6 +4865,96 @@ local function RenderTabSmartMatch()
         fn = function() state.dungeonFilter = "MATCH"; state.activeTab = 5; RefreshUI() end,
       },
     })
+  end
+
+  -- 7. BiS 配装进度与下一步最值得获取装备摘要
+  if WoWF_BisGuide and Data and Data.bisGuides then
+    local bisRes = WoWF_BisGuide.Analyse({
+      classKey = state.classKey,
+      specObj = spec,
+      specIndex = state.specIndex,
+      faction = state.faction,
+      level = lvl,
+      band = "auto",
+      profMode = state.bisProfMode or "auto",
+      playerProfs = playerProfs,
+    })
+    if bisRes and bisRes.summary then
+      local s = bisRes.summary
+      local b = bisRes.build
+      local bisLines = {}
+      if bisRes.hasGearData then
+        table.insert(bisLines, string.format(
+          "|cff00ffcc方案:|r %s  ·  |cff00ff00已毕业 %d/%d|r  ·  背包/银行已有 |cff00ffcc%d|r  ·  待提升 |cffffd100%d|r",
+          b.bandLabel or "", s.bisCount or 0, s.totalSlots or 0, s.ownedBagCount or 0, s.upgradeCount or 0
+        ))
+      else
+        local previewDesc = bisRes.crossClassPreview
+          and "当前预览其他职业，已切换无装备预览模式，展示核心毕业目标"
+          or "网页预览/无装备数据，展示核心毕业目标"
+        table.insert(bisLines, string.format(
+          "|cff00ffcc方案:|r %s (%s)  ·  |cff99e6ff%s|r",
+          b.bandLabel or "", b.profLabel or "", previewDesc
+        ))
+      end
+      if s.weightsText and s.weightsText ~= "" then
+        table.insert(bisLines, "|cff71d5ff属性优先级:|r " .. s.weightsText)
+      end
+      local topRecs = bisRes.recommendations or {}
+      for i = 1, math.min(3, #topRecs) do
+        local r = topRecs[i]
+        local itemLink = FormatItemLink(r.targetId, r.targetItem and r.targetItem.n, r.targetItem and r.targetItem.q)
+        local tag
+        local cmpSuffix = r.cannotCompare and "·无法比较" or ""
+        if r.status == "in_bag" then
+          tag = r.canEquipNow and string.format("|cff00ffcc(背包可穿%s)|r", cmpSuffix)
+            or (r.pairBanked and string.format("|cff00ffcc(整组待取出%s)|r", cmpSuffix)
+            or (r.pairBlocked and string.format("|cff00ffcc(背包·待配齐%s)|r", cmpSuffix)
+            or string.format("|cff00ffcc(背包·Lv.%d%s)|r", r.reqLv or 1, cmpSuffix)))
+        elseif r.status == "in_bank" then
+          tag = r.pairBanked and string.format("|cff00ffcc(整组待取出%s)|r", cmpSuffix)
+            or (r.pairBlocked and string.format("|cff00ffcc(银行·待配齐%s)|r", cmpSuffix)
+            or string.format("|cff00ffcc(银行已有%s)|r", cmpSuffix))
+        elseif r.status == "empty_slot" then
+          tag = "|cffff5555(空槽补齐)|r"
+        elseif bisRes.hasGearData then
+          tag = r.cannotCompare and "|cffaaaaaa(无法比较)|r"
+            or (r.higherIlvlCurrent and "|cffaaaaaa(当前装等更高)|r"
+            or (r.setBonusLostUnquantified and string.format("|cffffa500(单件分差 %+.1f分·失套装)|r", r.deltaScore or 0)
+            or (r.weaponStatsOnly and string.format("|cffffd100(仅比较附加属性 %+.1f分)|r", r.deltaScore or 0)
+            or string.format("|cffffd100(%s%+.1f分)|r", r.scoreEstimated and "预计 " or "", r.deltaScore or 0))))
+        else
+          tag = r.weaponStatsOnly
+            and string.format("|cff71d5ff(仅比较附加属性·评分 %.1f)|r", r.targetScore or 0)
+            or string.format("|cff71d5ff(评分 %.1f)|r", r.targetScore or 0)
+        end
+        local srcHint = (r.src and r.src.s and r.src.s ~= "") and (" — " .. r.src.s) or ""
+        table.insert(bisLines, string.format("  %d. [%s] %s %s%s", i, r.slotZh, itemLink, tag, srcHint))
+      end
+      if #topRecs == 0 then
+        if (s.totalSlots or 0) > 0 and (s.bisCount or 0) >= (s.totalSlots or 0) then
+          table.insert(bisLines, "|cff00ff00当前档位目标装备已全部毕业！|r")
+        else
+          table.insert(bisLines, "|cff00ffcc当前已有装备评分均不低于本档位推荐，无需换装！|r")
+        end
+      elseif #(bisRes.dungeonRanks or {}) > 0 then
+        local drParts = {}
+        for i = 1, math.min(2, #bisRes.dungeonRanks) do
+          local d = bisRes.dungeonRanks[i]
+          table.insert(drParts, string.format("%s(缺%d件)", d.name, #d.items))
+        end
+        table.insert(bisLines, "|cffff8000最赚刷本推荐:|r " .. table.concat(drParts, " · "))
+      end
+      list:Add({
+        title = string.format("|cffffd100★ Lv.%d BiS 配装与下一步推荐 (%s·%s)|r", lvl, cls and cls.name or "", b.specName or ""),
+        body = table.concat(bisLines, "\n"),
+        theme = (#topRecs > 0 and topRecs[1].status == "empty_slot") and "bisUrgent" or "bisHigh",
+        action = {
+          label = "查看完整配装 ->",
+          fn = function() state.activeTab = 10; RefreshUI() end,
+        },
+      })
+    end
   end
 
   list:Finish()
@@ -6150,10 +6270,11 @@ end
 local dropdownMenu
 local OpenControlDropdown
 
-local function LayoutArbToolbar(yOffset, opts)
+local function LayoutArbToolbar(yOffset, opts, toolbarKey)
+  local key = toolbarKey or "arbToolbar"
   local width = (contentChild:GetWidth() or CONTENT_CHILD_WIDTH) - 16
   if width < 500 then width = CONTENT_CHILD_WIDTH - 16 end
-  local bar = flipBuy.arbToolbar
+  local bar = flipBuy[key]
   if not bar then
     local template = BackdropTemplateMixin and "BackdropTemplate" or nil
     bar = CreateFrame("Frame", nil, contentChild, template)
@@ -6169,7 +6290,7 @@ local function LayoutArbToolbar(yOffset, opts)
       bar:SetBackdropBorderColor(0.2, 0.55, 0.8, 0.85)
     end
     bar.btns = {}
-    flipBuy.arbToolbar = bar
+    flipBuy[key] = bar
   end
 
   local items = opts.buttons or {}
@@ -7358,6 +7479,670 @@ local function RenderTabReputations()
   list:Finish()
 end
 
+-- ============================================================================
+-- BiS 配装指导页：角色/天赋/已有装备感知 + 下一件最值得获取装备推荐
+-- ============================================================================
+
+do
+local BIS_VIEW_OPTIONS = {
+  { value = "recommend", label = "视图: 推荐优先▾",   text = "推荐优先（按收益排下一个最值得拿的装备）" },
+  { value = "slots",     label = "视图: 按部位全览▾", text = "按部位全览（17 部位逐槽对照）" },
+  { value = "source",    label = "视图: 按副本/来源▾", text = "按副本/来源聚合（刷本与清任务清单）" },
+}
+
+local BIS_BAND_OPTIONS = {
+  { value = "auto",   text = "自动（随当前角色等级）" },
+  { value = "20",     text = "20 级练级档" },
+  { value = "30",     text = "30 级练级档" },
+  { value = "40",     text = "40 级练级档" },
+  { value = "50",     text = "50 级练级档" },
+  { value = "60",     text = "60 级团本前 BiS (PvE)" },
+  { value = "60-pvp", text = "60 级 PvP 配装" },
+}
+
+local BIS_SOURCE_OPTIONS = {
+  { value = "all",     label = "来源: 全部▾",     text = "全部来源" },
+  { value = "dungeon", label = "来源: 地下城▾",   text = "地下城掉落" },
+  { value = "quest",   label = "来源: 任务/T0.5▾", text = "任务与 T0.5 升级链" },
+  { value = "craft",   label = "来源: 专业制造▾", text = "专业制造" },
+  { value = "vendor",  label = "来源: 商人/声望▾", text = "商人购买与声望" },
+  { value = "pvp",     label = "来源: PvP▾",      text = "PvP / 战场荣誉" },
+}
+
+local BIS_PROF_OPTIONS = {
+  { value = "auto", label = "专业: 自动▾",   text = "自动（按本角色已学专业采用专有制造）" },
+  { value = "all",  label = "专业: 含制造▾", text = "含专业制造（含裁缝/锻造/制皮等专有装）" },
+  { value = "none", label = "专业: 不含制造▾", text = "不含专业专有制造" },
+}
+
+local BIS_SOURCE_LABELS = {
+  dungeon = "地下城掉落",
+  quest = "任务与 T0.5 升级",
+  craft = "专业制造",
+  vendor = "商人 / 声望",
+  pvp = "PvP / 战场",
+  other = "其他出处",
+}
+
+local function FindOptionLabel(options, value, fallback)
+  for _, opt in ipairs(options) do
+    if opt.value == value then return opt.label or opt.text end
+  end
+  return fallback
+end
+
+local function FormatBisItemName(id, item, fallbackName)
+  return FormatItemLink(id, (item and item.n) or fallbackName, item and item.q)
+end
+
+local function FormatBisQuestAndNpc(chain, fallbackLevel, faction, itemId)
+  if type(chain) ~= "table" or type(chain.steps) ~= "table" or #chain.steps == 0 then
+    return nil, nil
+  end
+  local steps = {}
+  local hasZeroIdStep = false
+  for _, st in ipairs(chain.steps) do
+    local sid = tonumber(st.id) or 0
+    if sid <= 0 then
+      hasZeroIdStep = true
+    end
+    table.insert(steps, {
+      id = sid,
+      name = st.n,
+      level = st.lv,
+      npc = st.npc,
+      zone = st.z,
+      x = st.x,
+      y = st.y,
+    })
+  end
+  local last = steps[#steps]
+  local qObj = {
+    id = last.id,
+    name = (chain.qn and chain.qn ~= "") and chain.qn or last.name,
+    level = last.level or fallbackLevel,
+    faction = faction,
+    zone = last.zone,
+    npc = last.npc,
+    x = last.x,
+    y = last.y,
+    steps = steps,
+    _preserveCuratedChain = true,
+  }
+  if not hasZeroIdStep then
+    local qLink, qTree = FormatQuestWithSteps(qObj, fallbackLevel, last.zone, "      ", true, "bis_" .. tostring(itemId or last.id))
+    if #steps == 1 and last.npc and last.npc ~= "" then
+      local npcLink = FormatNpcMapLink(last.zone, last.npc, last.x, last.y)
+      if npcLink ~= "" then
+        qLink = qLink .. " — " .. npcLink
+      end
+    end
+    return qLink, qTree
+  end
+
+  local qLink = FormatQuestLink(qObj, fallbackLevel, last.zone)
+  if #steps == 1 then
+    if (last.npc and last.npc ~= "") or (last.zone and last.zone ~= "" and last.x and last.y) then
+      local npcLink = FormatNpcMapLink(last.zone, last.npc, last.x, last.y)
+      if npcLink ~= "" then
+        qLink = qLink .. " — " .. npcLink
+      end
+    end
+    return qLink, nil
+  end
+
+  local treeLines = {}
+  for idx, st in ipairs(steps) do
+    local stZone = (st.zone and st.zone ~= "") and st.zone or last.zone
+    local stepLabel
+    if (tonumber(st.id) or 0) > 0 then
+      local link = FormatQuestLink({
+        id = st.id,
+        name = st.name,
+        level = st.level or fallbackLevel,
+        faction = faction,
+        zone = stZone,
+        npc = st.npc,
+        x = st.x,
+        y = st.y,
+      }, fallbackLevel, stZone)
+      stepLabel = (idx == #steps) and link or ("|cff99e6ff" .. link .. "|r")
+    else
+      local color = (idx == #steps) and "|cffffd100" or "|cff99e6ff"
+      stepLabel = string.format("%s[%s]|r", color, tostring(st.name or "步骤"))
+    end
+    local npcSuffix = ""
+    if (st.npc and st.npc ~= "") or (stZone and stZone ~= "" and st.x and st.y) then
+      local npcLink = FormatNpcMapLink(stZone, st.npc, st.x, st.y)
+      if npcLink ~= "" then
+        npcSuffix = " — " .. npcLink
+      end
+    end
+    table.insert(treeLines, string.format("      %d. %s%s", idx, stepLabel, npcSuffix))
+  end
+  return qLink, table.concat(treeLines, "\n")
+end
+
+local function FormatBisStatusTag(entry, hasGearData)
+  if entry.status == "equipped_bis" then
+    return "|cff00ff00[已毕业]|r"
+  elseif entry.status == "in_bag" then
+    local cmpSuffix = entry.cannotCompare and "·无法比较" or ""
+    if entry.canEquipNow then
+      return string.format("|cff00ffcc[背包已有·可穿%s]|r", cmpSuffix)
+    elseif entry.pairBanked then
+      return string.format("|cff00ffcc[整组已持有·待从银行取出%s]|r", cmpSuffix)
+    elseif entry.pairBlocked then
+      return string.format("|cff00ffcc[背包已有·待配齐%s]|r", cmpSuffix)
+    end
+    return string.format("|cff00ffcc[背包已有·Lv.%d可穿%s]|r", entry.reqLv or 1, cmpSuffix)
+  elseif entry.status == "in_bank" then
+    local cmpSuffix = entry.cannotCompare and "·无法比较" or ""
+    if entry.canEquipNow then
+      return string.format("|cff00ffcc[银行已有·可穿%s]|r", cmpSuffix)
+    elseif entry.pairBanked then
+      return string.format("|cff00ffcc[整组已持有·待从银行取出%s]|r", cmpSuffix)
+    elseif entry.pairBlocked then
+      return string.format("|cff00ffcc[银行已有·待配齐%s]|r", cmpSuffix)
+    end
+    return string.format("|cff00ffcc[银行已有·Lv.%d可穿%s]|r", entry.reqLv or 1, cmpSuffix)
+  elseif entry.status == "empty_slot" then
+    return "|cffff5555[空槽急需]|r"
+  elseif hasGearData then
+    if entry.cannotCompare then
+      return "|cffaaaaaa[无法比较]|r"
+    elseif entry.higherIlvlCurrent then
+      return "|cffaaaaaa[当前装等更高]|r"
+    elseif entry.setBonusLostUnquantified then
+      return string.format("|cffffa500[单件 %+.1f分·失套装]|r", entry.deltaScore or 0)
+    elseif entry.noUpgrade then
+      if entry.weaponStatsOnly then
+        return string.format("|cffaaaaaa[仅比较附加属性 %+.1f分]|r", entry.deltaScore or 0)
+      end
+      return string.format("|cffaaaaaa[无需换装 %+.1f分]|r", entry.deltaScore or 0)
+    elseif entry.weaponStatsOnly then
+      return string.format("|cffffd100[仅比较附加属性 %+.1f分]|r", entry.deltaScore or 0)
+    elseif entry.scoreEstimated then
+      return string.format("|cffffd100[预计 %+.1f分]|r", entry.deltaScore or 0)
+    else
+      return string.format("|cffffd100[%+.1f分]|r", entry.deltaScore or 0)
+    end
+  end
+  if entry.weaponStatsOnly then
+    return string.format("|cff71d5ff[仅比较附加属性·评分 %.1f]|r", entry.targetScore or 0)
+  end
+  return string.format("|cff71d5ff[评分 %.1f]|r", entry.targetScore or 0)
+end
+
+local function PickBisCardTheme(entry)
+  if entry.status == "equipped_bis" then return "bisDone" end
+  if entry.status == "empty_slot" then return "bisUrgent" end
+  if entry.status == "in_bag" or entry.status == "in_bank" then return "bisReady" end
+  if entry.setBonusNext or (entry.deltaScore or 0) >= 25 then return "bisHigh" end
+  return "bisNormal"
+end
+
+local function BuildBisSlotCard(list, entry, rankNum, build, hasGearData)
+  local targetLink = FormatBisItemName(entry.targetId, entry.targetItem)
+  local statusTag = FormatBisStatusTag(entry, hasGearData)
+  local prefix = rankNum and string.format("#%d ", rankNum) or ""
+  local title = string.format("%s[%s] %s  %s", prefix, entry.slotZh, targetLink, statusTag)
+
+  local lines = {}
+  local targetIlvl = (entry.targetItem and entry.targetItem.ilvl) or 0
+  local targetReq = (entry.reqLv and entry.reqLv > 0) and string.format(" · 需 Lv.%d", entry.reqLv) or ""
+
+  if hasGearData then
+    if entry.status == "equipped_bis" then
+      table.insert(lines, string.format("|cff00ff00当前已穿戴:|r %s (ilvl %d)", targetLink, targetIlvl))
+    elseif entry.currentId and entry.currentId > 0 then
+      local curLink = entry.currentLink or FormatItemLink(entry.currentId, entry.currentName)
+      local curIlvlStr = (entry.currentIlvl and entry.currentIlvl > 0) and string.format(" (ilvl %d)", entry.currentIlvl) or ""
+      table.insert(lines, string.format("当前穿戴: %s%s  -->  推荐目标: %s (ilvl %d%s)", curLink, curIlvlStr, targetLink, targetIlvl, targetReq))
+    else
+      table.insert(lines, string.format("当前穿戴: |cffff5555空槽位|r  -->  推荐目标: %s (ilvl %d%s)", targetLink, targetIlvl, targetReq))
+    end
+  else
+    table.insert(lines, string.format("推荐目标: %s (ilvl %d%s)", targetLink, targetIlvl, targetReq))
+  end
+
+  if entry.targetItem and entry.targetItem.statStr and entry.targetItem.statStr ~= "" then
+    table.insert(lines, "|cff99e6ff核心属性:|r " .. entry.targetItem.statStr)
+  end
+
+  if entry.reasons and #entry.reasons > 0 and entry.status ~= "equipped_bis" then
+    table.insert(lines, "|cffffd100推荐理由:|r " .. table.concat(entry.reasons, " · "))
+  end
+
+  local srcType = (entry.src and entry.src.t and entry.src.t ~= "") and entry.src.t or "出处"
+  local srcDetail = (entry.src and entry.src.s and entry.src.s ~= "") and entry.src.s or (entry.groupName or "详见百科")
+  local qLink, qTree = FormatBisQuestAndNpc(entry.chain, build.level, build.faction, entry.targetId)
+  if qLink then
+    table.insert(lines, string.format("|cff00ffcc获取方式:|r [%s] %s  ·  %s", srcType, srcDetail, qLink))
+    if qTree and qTree ~= "" then
+      table.insert(lines, qTree)
+    end
+  else
+    table.insert(lines, string.format("|cff00ffcc获取方式:|r [%s] %s", srcType, srcDetail))
+  end
+
+  -- 收集除首选外的备选平替（跳过自身，或若首选已是 #1 则从 #2 开始）
+  local otherAlts = {}
+  for _, alt in ipairs(entry.alts or {}) do
+    if alt.id ~= entry.targetId then
+      table.insert(otherAlts, alt)
+    end
+  end
+
+  local isExpanded = state.expandedBisSlots and state.expandedBisSlots[entry.slotKey] == true
+  if isExpanded and #otherAlts > 0 then
+    table.insert(lines, "|cff71d5ff--- 同部位平替备选（按当前天赋评分排序）---|r")
+    for _, alt in ipairs(otherAlts) do
+      local altLink = FormatBisItemName(alt.id, alt.item)
+      local diffStr
+      if alt.cannotCompare then
+        diffStr = "|cffaaaaaa(无法比较)|r"
+      else
+        local diffVal = tonumber(alt.deltaFromTarget) or 0
+        local estPrefix = alt.deltaEstimated and "估算" or (alt.weaponStatsOnly and "仅比较附加属性·" or "")
+        if diffVal > 0.05 then
+          diffStr = string.format("|cffaaaaaa(%s比首选少 %.1f分)|r", estPrefix, diffVal)
+        elseif diffVal < -0.05 then
+          diffStr = string.format("|cff00ff00(%s比首选多 %.1f分)|r", estPrefix, -diffVal)
+        else
+          diffStr = string.format("|cff00ffcc(%s评分持平)|r", estPrefix)
+        end
+      end
+      local ownedTag = alt.inBag and " |cff00ffcc[包内]|r" or (alt.inBank and " |cff00ffcc[银行]|r" or "")
+      local altSrc = (alt.src and alt.src.s and alt.src.s ~= "") and (" — " .. alt.src.s) or ""
+      local altStats = (alt.item and alt.item.statStr and alt.item.statStr ~= "") and (" |cffb8c8d8(" .. alt.item.statStr .. ")|r") or ""
+      table.insert(lines, string.format("  #%d %s %s%s%s%s", alt.rank, altLink, diffStr, ownedTag, altSrc, altStats))
+    end
+  end
+
+  local actionOpt = nil
+  if #otherAlts > 0 then
+    local slotKey = entry.slotKey
+    actionOpt = {
+      label = isExpanded and "收起备选" or string.format("展开 %d 件备选", #otherAlts),
+      fn = function()
+        state.expandedBisSlots = state.expandedBisSlots or {}
+        state.expandedBisSlots[slotKey] = not isExpanded
+        RefreshUI(true)
+      end,
+    }
+  end
+
+  list:Add({
+    title = title,
+    body = table.concat(lines, "\n"),
+    theme = PickBisCardTheme(entry),
+    action = actionOpt,
+  })
+end
+
+local function RenderTabBisGuideImpl()
+  local list = CreateCardList(6)
+  local bisMod = WoWF_BisGuide
+  if not bisMod or not (Data and Data.bisGuides) then
+    list:Add({
+      title = "|cffff5555[BiS配装] 数据或引擎未加载|r",
+      body = "未检测到 WoWF_BisGuide 或 bisGuides 数据快照，请确认 BisGuide.lua 已在 WoWF.toc 中且位于 WoWF.lua 之前。",
+      theme = "arbBad",
+    })
+    list:Finish()
+    return
+  end
+
+  local cls = GetCurrentClassData()
+  local spec = GetCurrentSpecData()
+  local playerProfs = GetPlayerProfessions()
+  local viewMode = state.bisView or "recommend"
+  local bandMode = state.bisBand or "auto"
+  local sourceFilter = state.bisSourceFilter or "all"
+  local profMode = state.bisProfMode or "auto"
+  local hideDone = state.bisHideDone ~= false
+
+  local res, errMsg = bisMod.Analyse({
+    classKey = state.classKey,
+    specObj = spec,
+    specIndex = state.specIndex,
+    faction = state.faction,
+    level = state.level,
+    band = bandMode,
+    profMode = profMode,
+    sourceFilter = sourceFilter,
+    playerProfs = playerProfs,
+    query = (state.searchQuery and state.searchQuery ~= "") and state.searchQuery or nil,
+  })
+
+  if not res then
+    list:Add({
+      title = "|cffff8800[BiS配装] 暂无匹配数据|r",
+      body = tostring(errMsg or "未找到对应职业与专精的 BiS 数据。"),
+      theme = "info",
+    })
+    list:Finish()
+    return
+  end
+
+  local b = res.build
+  local s = res.summary
+  local overviewLines = {}
+  table.insert(overviewLines, string.format(
+    "|cff00ffcc当前方案:|r |cffffd100%s|r  ·  %s·%s (%s)  ·  %s",
+    b.bandLabel or "", cls and cls.name or state.classKey, b.specName or "", FactionTag(b.faction), b.profLabel or ""
+  ))
+  if res.hasGearData then
+    local emptyTag = (s.emptyCount and s.emptyCount > 0) and string.format("  ·  空槽 |cffff5555%d|r", s.emptyCount) or ""
+    local noUpTag = (s.noUpgradeCount and s.noUpgradeCount > 0) and string.format("  ·  无需换装 |cffaaaaaa%d|r", s.noUpgradeCount) or ""
+    table.insert(overviewLines, string.format(
+      "|cff00ffcc毕业进度:|r 已装备 BiS |cff00ff00%d/%d|r  ·  背包/银行已有 |cff00ffcc%d|r  ·  待提升 |cffffd100%d|r%s%s",
+      s.bisCount or 0, s.totalSlots or 0, s.ownedBagCount or 0, s.upgradeCount or 0, noUpTag, emptyTag
+    ))
+  else
+    if res.crossClassPreview then
+      table.insert(overviewLines, "|cff99e6ff装备扫描:|r 当前正在预览其他职业（非当前登录角色），已切换为无装备预览模式，展示完整目标装备。")
+    else
+      table.insert(overviewLines, "|cff99e6ff装备扫描:|r 当前未检测到角色穿戴装备（或正处于网页百科预览），已按专精权重排列完整目标装备。")
+    end
+  end
+  if s.weightsText and s.weightsText ~= "" then
+    table.insert(overviewLines, "|cff71d5ff属性优先级:|r " .. s.weightsText)
+  end
+  if s.activeSets and #s.activeSets > 0 then
+    local setParts = {}
+    for i = 1, math.min(3, #s.activeSets) do
+      local sp = s.activeSets[i]
+      local nextHint = sp.nextNeed and string.format("(差%d件出%d件套)", math.max(1, sp.nextNeed - sp.equipped), sp.nextNeed) or "(已激活)"
+      table.insert(setParts, string.format("【%s】%d/%d %s", sp.name, sp.equipped, sp.total, nextHint))
+    end
+    table.insert(overviewLines, "|cffffd100套装进度:|r " .. table.concat(setParts, "  ·  "))
+  end
+
+  list:Add({
+    title = string.format("|cff00ffcc[BiS配装] %s·%s 装备推荐与属性优先级|r", cls and cls.name or "", b.specName or ""),
+    body = table.concat(overviewLines, "\n"),
+    theme = "header",
+    action = {
+      label = "刷新当前装备",
+      fn = function() RefreshUI(true) end,
+    },
+  })
+
+  local bandBtnLabel = (bandMode == "auto")
+    and string.format("档位: 自动(Lv.%d)▾", b.level)
+    or ("档位: " .. FindOptionLabel(BIS_BAND_OPTIONS, bandMode, bandMode) .. "▾")
+
+  list.y = LayoutArbToolbar(list.y, {
+    buttons = {
+      {
+        label = FindOptionLabel(BIS_VIEW_OPTIONS, viewMode, "视图: 推荐优先▾"),
+        fn = function(self)
+          OpenControlDropdown(self, function()
+            local items = {}
+            for _, opt in ipairs(BIS_VIEW_OPTIONS) do
+              table.insert(items, {
+                text = opt.text,
+                checked = (viewMode == opt.value),
+                func = function()
+                  state.bisView = opt.value
+                  RefreshUI()
+                end,
+              })
+            end
+            return items
+          end, function()
+            state.bisView = (viewMode == "recommend") and "slots" or ((viewMode == "slots") and "source" or "recommend")
+            RefreshUI()
+          end)
+        end,
+        tipTitle = "切换展示视图",
+        tipBody = "推荐优先：按评分差距与套装/顺手度排序下一个最值得获取的装备；\n按部位全览：17 部位逐槽对比当前装、首选 BiS 与备选；\n按副本/来源：按副本和任务线聚合，适合组队刷本前对照。",
+      },
+      {
+        label = bandBtnLabel,
+        fn = function(self)
+          OpenControlDropdown(self, function()
+            local items = {}
+            for _, opt in ipairs(BIS_BAND_OPTIONS) do
+              table.insert(items, {
+                text = opt.text,
+                checked = (bandMode == opt.value),
+                func = function()
+                  state.bisBand = opt.value
+                  RefreshUI()
+                end,
+              })
+            end
+            return items
+          end)
+        end,
+        tipTitle = "切换目标等级档位",
+        tipBody = "默认随当前角色等级自动匹配（10-59 级使用逐级换装表，60 级使用团本前 PvE）；也可手动切换 20/30/40/50 或 60 PvP。",
+      },
+      {
+        label = FindOptionLabel(BIS_SOURCE_OPTIONS, sourceFilter, "来源: 全部▾"),
+        fn = function(self)
+          OpenControlDropdown(self, function()
+            local items = {}
+            for _, opt in ipairs(BIS_SOURCE_OPTIONS) do
+              table.insert(items, {
+                text = opt.text,
+                checked = (sourceFilter == opt.value),
+                func = function()
+                  state.bisSourceFilter = opt.value
+                  RefreshUI()
+                end,
+              })
+            end
+            return items
+          end)
+        end,
+        tipTitle = "按获取来源过滤",
+        tipBody = "只查看地下城掉落、任务/T0.5、专业制造、商人声望或 PvP 来源的目标装备。",
+      },
+      {
+        label = FindOptionLabel(BIS_PROF_OPTIONS, profMode, "专业: 自动▾"),
+        fn = function(self)
+          OpenControlDropdown(self, function()
+            local items = {}
+            for _, opt in ipairs(BIS_PROF_OPTIONS) do
+              table.insert(items, {
+                text = opt.text,
+                checked = (profMode == opt.value),
+                func = function()
+                  state.bisProfMode = opt.value
+                  RefreshUI()
+                end,
+              })
+            end
+            return items
+          end)
+        end,
+        tipTitle = "专业制造装备策略",
+        tipBody = "部分顶级装备为拾取后绑定制造装（如裁缝大法师之袍）。\n自动模式会检查你的已学专业，未学对应制造专业时自动采用同部位最优非专有装。",
+      },
+      {
+        label = hideDone and "|cff00ff00隐藏已毕业: 开|r" or "|cffffd100隐藏已毕业: 关|r",
+        fn = function()
+          state.bisHideDone = not hideDone
+          RefreshUI(true)
+        end,
+        tipTitle = "隐藏已毕业部位",
+        tipBody = "开启时隐藏身上已经穿戴首选 BiS 的部位，集中关注待获取装备。",
+      },
+    },
+  }, "bisToolbar")
+
+  if viewMode == "recommend" then
+    local recs = res.recommendations or {}
+    if #recs == 0 then
+      local emptyBody
+      local filteredSlots = res.bySlot or {}
+      local completedFiltered = res.completedSlots or {}
+      if #filteredSlots > 0 and #completedFiltered >= #filteredSlots then
+        emptyBody = "恭喜！当前匹配到的部位均已达到本档位 BiS，可尝试切换至「60 级 PvP」或清空来源/关键词筛选查看全部。"
+      elseif #filteredSlots > 0 then
+        emptyBody = "当前穿戴装备的评分均已不低于本档位推荐目标，暂无必须更换的提升项；可切至「按部位全览」查看每格详细对比。"
+      else
+        emptyBody = "当前来源筛选或搜索关键词下暂无匹配装备，请调整顶部筛选或清空搜索框。"
+      end
+      list:Add({
+        title = "|cff00ff00[BiS配装] 当前筛选下没有待提升装备|r",
+        body = emptyBody,
+        theme = "milestone",
+      })
+    else
+      for idx, entry in ipairs(recs) do
+        BuildBisSlotCard(list, entry, idx, b, res.hasGearData)
+      end
+    end
+
+    -- 同副本刷取收益排行
+    if #(res.dungeonRanks or {}) > 0 then
+      local drLines = {}
+      for i = 1, math.min(8, #res.dungeonRanks) do
+        local bucket = res.dungeonRanks[i]
+        local itemTags = {}
+        for _, it in ipairs(bucket.items) do
+          table.insert(itemTags, string.format("[%s]%s", it.slotZh, FormatBisItemName(it.targetId, it.targetItem)))
+        end
+        local lvInfo = (bucket.levelRange and bucket.levelRange ~= "") and string.format(" (%s)", bucket.levelRange) or ""
+        table.insert(drLines, string.format(
+          "  |cffff8000%d. %s%s|r — 缺 |cffffd100%d|r 件: %s",
+          i, bucket.name, lvInfo, #bucket.items, table.concat(itemTags, "、")
+        ))
+      end
+      list:Add({
+        title = "|cffff8000[刷本收益] 同副本缺失 BiS 汇总排行|r",
+        body = table.concat(drLines, "\n"),
+        theme = "dungeon",
+      })
+    end
+
+    -- 练级期未来 1-3 级即将解锁的新装备
+    if b.level < 60 and #(res.upcoming or {}) > 0 then
+      local upLines = {}
+      for i = 1, math.min(8, #res.upcoming) do
+        local u = res.upcoming[i]
+        local link = FormatBisItemName(u.itemId, u.item)
+        local srcText = (u.src and u.src.s and u.src.s ~= "") and (" — " .. u.src.s) or ""
+        table.insert(upLines, string.format("  |cffffd100[Lv.%d]|r [%s] %s%s", u.level, u.slotZh, link, srcText))
+      end
+      list:Add({
+        title = string.format("|cff00ffcc[练级预告] 未来 1–3 级即将解锁的关键装备 (%d件)|r", #res.upcoming),
+        body = table.concat(upLines, "\n"),
+        theme = "route",
+      })
+    end
+
+    if not hideDone and #(res.completedSlots or {}) > 0 then
+      local doneLines = {}
+      for _, entry in ipairs(res.completedSlots) do
+        table.insert(doneLines, string.format("  |cff00ff00[已毕业]|r [%s] %s", entry.slotZh, FormatBisItemName(entry.targetId, entry.targetItem)))
+      end
+      list:Add({
+        title = string.format("|cff00ff00[已毕业部位] 共 %d 件已穿戴首选 BiS|r", #res.completedSlots),
+        body = table.concat(doneLines, "\n"),
+        theme = "bisDone",
+      })
+    end
+  elseif viewMode == "slots" then
+    local shownCount = 0
+    for _, entry in ipairs(res.bySlot or {}) do
+      if not (hideDone and entry.status == "equipped_bis") then
+        BuildBisSlotCard(list, entry, nil, b, res.hasGearData)
+        shownCount = shownCount + 1
+      end
+    end
+    if shownCount == 0 then
+      list:Add({
+        title = "|cff00ff00[BiS配装] 当前全部位已毕业或被筛选隐藏|r",
+        body = "可点击工具条「隐藏已毕业」切换显示已穿戴部位，或清空顶部搜索词。",
+        theme = "milestone",
+      })
+    end
+  else
+    -- 按副本 / 来源聚合视图
+    local groupsMap = {}
+    local groupOrder = {}
+    local sourcePool = {}
+    for _, e in ipairs(res.recommendations or {}) do table.insert(sourcePool, e) end
+    if not hideDone then
+      for _, e in ipairs(res.completedSlots or {}) do table.insert(sourcePool, e) end
+    end
+    for _, e in ipairs(sourcePool) do
+      local gKey = (e.groupKey and e.groupKey ~= "") and e.groupKey or ("type:" .. tostring(e.srcType or "other"))
+      local grp = groupsMap[gKey]
+      if not grp then
+        local gTitle = (e.groupName and e.groupName ~= "") and e.groupName or (BIS_SOURCE_LABELS[e.srcType] or "其他出处")
+        grp = { key = gKey, title = gTitle, srcType = e.srcType, items = {}, maxPrio = 0 }
+        groupsMap[gKey] = grp
+        table.insert(groupOrder, grp)
+      end
+      table.insert(grp.items, e)
+      if (e.priorityScore or 0) > grp.maxPrio then
+        grp.maxPrio = e.priorityScore or 0
+      end
+    end
+    table.sort(groupOrder, function(a, c)
+      if #a.items ~= #c.items then return #a.items > #c.items end
+      return a.maxPrio > c.maxPrio
+    end)
+
+    if #groupOrder == 0 then
+      list:Add({
+        title = "|cff00ff00[BiS配装] 当前筛选下暂无待获取装备|r",
+        body = "可切换「隐藏已毕业」开关或调整来源与关键词筛选。",
+        theme = "milestone",
+      })
+    else
+      for _, grp in ipairs(groupOrder) do
+        local gLines = {}
+        for _, e in ipairs(grp.items) do
+          local link = FormatBisItemName(e.targetId, e.targetItem)
+          local tag = FormatBisStatusTag(e, res.hasGearData)
+          local srcHint = (e.src and e.src.s and e.src.s ~= "") and (" — " .. e.src.s) or ""
+          local qLink, qTree = FormatBisQuestAndNpc(e.chain, b.level, b.faction, e.targetId)
+          table.insert(gLines, string.format("  • [%s] %s %s%s%s", e.slotZh, link, tag, srcHint, qLink and (" · " .. qLink) or ""))
+          if qTree and qTree ~= "" then
+            table.insert(gLines, qTree)
+          end
+        end
+        local theme = (grp.srcType == "dungeon") and "dungeon" or ((grp.srcType == "quest") and "route" or "bisNormal")
+        list:Add({
+          title = string.format("|cffffd100[%s] 共 %d 件|r", grp.title, #grp.items),
+          body = table.concat(gLines, "\n"),
+          theme = theme,
+        })
+      end
+    end
+  end
+
+  list:Finish()
+end
+flipBuy.renderBis = RenderTabBisGuideImpl
+if WoWF_BisGuide then
+  WoWF_BisGuide._ApplyWebOverrides = function(opts)
+    opts = opts or {}
+    if opts.specIndex ~= nil then
+      state.webSpecIndex = tonumber(opts.specIndex)
+      if state.webSpecIndex then
+        state.specIndex = state.webSpecIndex
+      end
+    else
+      state.webSpecIndex = nil
+      state.specIndex = 1
+    end
+    state.bisBand = opts.bisBand or "auto"
+    state.bisView = opts.bisView or "recommend"
+    state.bisSourceFilter = opts.bisSourceFilter or "all"
+    state.bisProfMode = opts.bisProfMode or "auto"
+  end
+end
+end
+
 local function RenderTabCraftArb()
   local list = CreateCardList(6)
   local arb = WoWF_CraftArb
@@ -8205,6 +8990,7 @@ local TAB_DEFS = {
   { id = 3, label = "职业与天赋",   render = RenderTabClassAndTalents, slash = { "class", "talent" }, onSlash = function() state.talentFilter = "MATCH" end, searchable = true },
   { id = 4, label = "一键宏库",     render = RenderTabMacros,          slash = { "macro", "macros" }, searchable = true },
   { id = 5, label = "地下城百科",   render = RenderTabDungeons,        slash = { "dungeon", "dungeons" }, searchable = true },
+  { id = 10, label = "BiS配装",     render = function() return flipBuy.renderBis() end, slash = { "bis", "gear", "equip" }, searchable = true },
   { id = 6, label = "专业&无限特色", render = RenderTabForeverAndNews, slash = { "news", "forever", "prof", "professions" }, onSlash = function() state.featureFilter = "MATCH" end, searchable = true },
   { id = 9, label = "声望",         render = RenderTabReputations,     slash = { "rep", "reputation", "factions" }, searchable = true },
   { id = 7, label = "无限服速查",     render = RenderTabCommands,        slash = { "cmd", "commands", "console", "quick" }, searchable = true },
@@ -8781,6 +9567,12 @@ eventFrame:RegisterEvent("PLAYER_LEVEL_UP")
 eventFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 eventFrame:RegisterEvent("UPDATE_FACTION")
 pcall(eventFrame.RegisterEvent, eventFrame, "BAG_UPDATE_DELAYED")
+pcall(eventFrame.RegisterEvent, eventFrame, "PLAYER_EQUIPMENT_CHANGED")
+pcall(eventFrame.RegisterEvent, eventFrame, "UNIT_INVENTORY_CHANGED")
+pcall(eventFrame.RegisterEvent, eventFrame, "BANKFRAME_OPENED")
+pcall(eventFrame.RegisterEvent, eventFrame, "BANKFRAME_CLOSED")
+pcall(eventFrame.RegisterEvent, eventFrame, "PLAYERBANKSLOTS_CHANGED")
+pcall(eventFrame.RegisterEvent, eventFrame, "PLAYERBANKBAGSLOTS_CHANGED")
 for _, questEv in ipairs({ "QUEST_TURNED_IN", "QUEST_ACCEPTED", "QUEST_REMOVED", "QUEST_LOG_UPDATE" }) do
   pcall(eventFrame.RegisterEvent, eventFrame, questEv)
 end
@@ -8861,12 +9653,37 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
     DEFAULT_CHAT_FRAME:AddMessage("|cff00ffcc[巫妖王的无限百科]|r " .. table.concat(msgParts, " · ") .. " (输入 /wowf 查看详情)")
     RefreshUI()
   elseif event == "UPDATE_FACTION" or event == "BAG_UPDATE_DELAYED" then
-    if event == "BAG_UPDATE_DELAYED" and WoWF_CraftArb and WoWF_CraftArb.MerchantSeller
-      and WoWF_CraftArb.MerchantSeller.OnEvent then
-      pcall(WoWF_CraftArb.MerchantSeller.OnEvent, event)
+    if event == "BAG_UPDATE_DELAYED" then
+      if WoWF_CraftArb and WoWF_CraftArb.MerchantSeller and WoWF_CraftArb.MerchantSeller.OnEvent then
+        pcall(WoWF_CraftArb.MerchantSeller.OnEvent, event)
+      end
+      if flipBuy.isBankOpen and WoWF_BisGuide and WoWF_BisGuide.HarvestBank then
+        pcall(WoWF_BisGuide.HarvestBank)
+      end
     end
     local refreshReputation = (event == "UPDATE_FACTION" and state.activeTab == 9)
-    if mainFrame and mainFrame:IsShown() and (state.activeTab == 1 or state.activeTab == 2 or refreshReputation) then
+    if mainFrame and mainFrame:IsShown() and (state.activeTab == 1 or state.activeTab == 2 or state.activeTab == 10 or refreshReputation) then
+      ScheduleRefresh(true, 0.2)
+    end
+  elseif event == "PLAYER_EQUIPMENT_CHANGED" or (event == "UNIT_INVENTORY_CHANGED" and arg1 == "player") then
+    if mainFrame and mainFrame:IsShown() and (state.activeTab == 1 or state.activeTab == 10) then
+      ScheduleRefresh(true, 0.2)
+    end
+  elseif event == "BANKFRAME_OPENED" then
+    flipBuy.isBankOpen = true
+    if WoWF_BisGuide and WoWF_BisGuide.HarvestBank then
+      pcall(WoWF_BisGuide.HarvestBank)
+    end
+    if mainFrame and mainFrame:IsShown() and (state.activeTab == 1 or state.activeTab == 10) then
+      ScheduleRefresh(true, 0.2)
+    end
+  elseif event == "BANKFRAME_CLOSED" then
+    flipBuy.isBankOpen = false
+  elseif event == "PLAYERBANKSLOTS_CHANGED" or event == "PLAYERBANKBAGSLOTS_CHANGED" then
+    if WoWF_BisGuide and WoWF_BisGuide.HarvestBank then
+      pcall(WoWF_BisGuide.HarvestBank)
+    end
+    if mainFrame and mainFrame:IsShown() and (state.activeTab == 1 or state.activeTab == 10) then
       ScheduleRefresh(true, 0.2)
     end
   elseif event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_LIST_UPDATE" then
@@ -8978,7 +9795,7 @@ SlashCmdList["WOWF"] = function(msg)
     DEFAULT_CHAT_FRAME:AddMessage("|cff00ffcc[巫妖王的无限百科]|r 可用斜杠子命令:")
     DEFAULT_CHAT_FRAME:AddMessage("  |cffffd100/wowf|r — 打开智能匹配仪表盘")
     DEFAULT_CHAT_FRAME:AddMessage("  |cffffd100/wowf route|r — 升级路线   |cffffd100/wowf class|r — 职业与天赋   |cffffd100/wowf macro|r — 一键宏库")
-    DEFAULT_CHAT_FRAME:AddMessage("  |cffffd100/wowf dungeon|r — 地下城百科   |cffffd100/wowf news|r — 专业&无限特色   |cffffd100/wowf rep|r — 声望   |cffffd100/wowf cmd|r — 无限服速查   |cffffd100/wowf arb|r — 制造套利")
+    DEFAULT_CHAT_FRAME:AddMessage("  |cffffd100/wowf dungeon|r — 地下城百科   |cffffd100/wowf bis|r — BiS配装   |cffffd100/wowf news|r — 专业&无限特色   |cffffd100/wowf rep|r — 声望   |cffffd100/wowf cmd|r — 无限服速查   |cffffd100/wowf arb|r — 制造套利")
     return
   end
   local def = SLASH_TO_TAB[cmd] or TAB_DEFS[1]

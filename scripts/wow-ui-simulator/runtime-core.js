@@ -53,6 +53,10 @@ export class WoWSimulatorRuntimeCore {
         { name: '草药学', rank: 150, maxRank: 225 },
         { name: '炼金术', rank: 135, maxRank: 225 },
       ],
+      equipped: {},
+      equippedLinks: {},
+      bagItems: {},
+      itemStats: {},
       ...initialChar,
     };
 
@@ -323,6 +327,43 @@ export class WoWSimulatorRuntimeCore {
       isPlayerSpell: (spellId) => this.charState.knownSpells.includes(spellId),
       getNumSkills: () => this.charState.skills.length,
       getSkillInfo: (idx) => this.charState.skills[idx - 1]?.name ?? null,
+      getEquippedItemId: (slot) => {
+        const eq = this.charState.equipped;
+        if (!eq) return undefined;
+        return eq[slot] ?? eq[String(slot)] ?? undefined;
+      },
+      getEquippedItemLink: (slot) => {
+        const links = this.charState.equippedLinks;
+        if (links && (links[slot] || links[String(slot)])) return links[slot] || links[String(slot)];
+        const id = this.charState.equipped?.[slot] ?? this.charState.equipped?.[String(slot)];
+        if (!id) return undefined;
+        return `|cff1eff00|Hitem:${id}:0:0:0:0:0:0:0|h[物品 #${id}]|h|r`;
+      },
+      getBagNumSlots: (bag) => {
+        const bags = this.charState.bagItems;
+        if (!bags) return 0;
+        const b = bags[bag] ?? bags[String(bag)];
+        if (Array.isArray(b)) return b.length;
+        if (b && typeof b === 'object') {
+          return b._numSlots ?? Math.max(0, ...Object.keys(b).map(Number).filter(Number.isFinite));
+        }
+        return 0;
+      },
+      getBagItemId: (bag, slot) => {
+        const bags = this.charState.bagItems;
+        if (!bags) return undefined;
+        const b = bags[bag] ?? bags[String(bag)];
+        if (Array.isArray(b)) return b[slot - 1] ?? undefined;
+        if (b && typeof b === 'object') return b[slot] ?? b[String(slot)] ?? undefined;
+        return undefined;
+      },
+      getItemStats: (itemKey) => {
+        const map = this.charState.itemStats;
+        if (!map) return null;
+        const m = String(itemKey || '').match(/item:(\d+)/);
+        const id = m ? m[1] : String(itemKey || '');
+        return map[id] || map[Number(id)] || null;
+      },
       addWaypoint: (zone, label, x, y) => { this.mapWaypoints.push({ zone, label, x, y }); },
       // 让 Lua 侧能把结构化文本回传给宿主（网页端用来导出职业/种族清单等元数据）
       emitString: (text) => { this.emittedStrings.push(String(text)); },
@@ -499,6 +540,20 @@ export class WoWSimulatorRuntimeCore {
         activeQuests: [...this.charState.activeQuests],
         knownSpells: [...this.charState.knownSpells],
         skills: this.charState.skills.map((skill) => ({ ...skill })),
+        equipped: { ...(this.charState.equipped || {}) },
+        equippedLinks: { ...(this.charState.equippedLinks || {}) },
+        bagItems: Object.fromEntries(
+          Object.entries(this.charState.bagItems || {}).map(([k, v]) => [
+            k,
+            Array.isArray(v) ? [...v] : (v && typeof v === 'object' ? { ...v } : v),
+          ])
+        ),
+        itemStats: Object.fromEntries(
+          Object.entries(this.charState.itemStats || {}).map(([k, v]) => [
+            k,
+            v && typeof v === 'object' ? { ...v } : v,
+          ])
+        ),
       },
       loadedFiles: [...this.loadedFiles],
     };

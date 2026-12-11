@@ -4,14 +4,14 @@
  * 「无限百科」页面的 Lua 渲染 Worker。
  *
  * 读取打包时生成的 /wiki/*.lua（与 wowf.zip 同源），在 Worker 内用 fengari 跑真正的插件 Lua
- * （data.lua + craftarb.lua + core.lua），把渲染出的控件树回传给主线程。
+ * （data.lua + craftarb.lua + bisguide.lua + core.lua），把渲染出的控件树回传给主线程。
  * 这样网页与游戏内是同一套数据与同一套渲染逻辑，不存在二次实现导致的偏差。
  * 注意：不直接抓 wowf.zip —— .zip 链接触发下载器扩展（迅雷等）时会拿到空响应。
  */
 import { WoWSimulatorRuntimeCore } from '../../../scripts/wow-ui-simulator/runtime-core.js';
 import wowShimSource from '../../../scripts/wow-ui-simulator/wow-shim.lua?raw';
 import { CLASS_ORDER, ROUTE_ORDER } from './tabs';
-import type { WikiMeta, WikiWorkerRequest, WikiWorkerResponse } from './types';
+import type { WikiCharacter, WikiMeta, WikiSpecMeta, WikiWorkerRequest, WikiWorkerResponse } from './types';
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
 
@@ -26,6 +26,9 @@ local meta = D.meta or {}
 out[#out + 1] = "VERSION\\t" .. tostring(meta.version or "")
 for key, cls in pairs(D.classes or {}) do
   out[#out + 1] = "CLASS\\t" .. tostring(key) .. "\\t" .. tostring(cls.name or key) .. "\\t" .. tostring(cls.color or "")
+  for idx, sp in ipairs(cls.specs or {}) do
+    out[#out + 1] = "SPEC\\t" .. tostring(key) .. "\\t" .. tostring(idx) .. "\\t" .. tostring(sp.name or ("专精" .. tostring(idx)))
+  end
 end
 for id, route in pairs(D.routes or {}) do
   local classKeys = {}
@@ -57,13 +60,18 @@ __WOW_BRIDGE__:emitString(table.concat(out, "\\n"))
 function parseMeta(lines: string[]): WikiMeta {
   let version = '';
   const classes: WikiMeta['classes'] = [];
+  const specsByClass = new Map<string, WikiSpecMeta[]>();
   const routes: WikiMeta['routes'] = [];
   for (const raw of lines) {
     for (const line of raw.split('\n')) {
       const parts = line.split('\t');
       if (parts[0] === 'VERSION') version = parts[1] || '';
       else if (parts[0] === 'CLASS' && parts[1]) {
-        classes.push({ key: parts[1], name: parts[2] || parts[1], color: parts[3] || '' });
+        classes.push({ key: parts[1], name: parts[2] || parts[1], color: parts[3] || '', specs: [] });
+      } else if (parts[0] === 'SPEC' && parts[1] && parts[2]) {
+        const list = specsByClass.get(parts[1]) ?? [];
+        list.push({ index: Number(parts[2]) || 1, name: parts[3] || `专精 ${parts[2]}` });
+        specsByClass.set(parts[1], list);
       } else if (parts[0] === 'ROUTE' && parts[1]) {
         routes.push({
           id: parts[1],
@@ -73,6 +81,11 @@ function parseMeta(lines: string[]): WikiMeta {
         });
       }
     }
+  }
+  for (const cls of classes) {
+    const specs = specsByClass.get(cls.key) ?? [];
+    specs.sort((a, b) => a.index - b.index);
+    cls.specs = specs;
   }
   const orderOf = (list: string[], value: string) => {
     const idx = list.indexOf(value);
@@ -96,9 +109,10 @@ async function loadAddon(baseUrl: string): Promise<{ meta: WikiMeta; loadMs: num
     if (!text) throw new Error(`载入 ${name} 失败：内容为空`);
     return text;
   };
-  const [dataLua, craftLua, coreLua] = await Promise.all([
+  const [dataLua, craftLua, bisLua, coreLua] = await Promise.all([
     fetchLua('data.lua'),
     fetchLua('craftarb.lua'),
+    fetchLua('bisguide.lua'),
     fetchLua('core.lua'),
   ]);
 
@@ -111,6 +125,7 @@ async function loadAddon(baseUrl: string): Promise<{ meta: WikiMeta; loadMs: num
   const loaded = candidate.loadAddon('WoWF', [
     { filename: 'Data.lua', content: dataLua },
     { filename: 'CraftArb.lua', content: craftLua },
+    { filename: 'BisGuide.lua', content: bisLua },
     { filename: 'WoWF.lua', content: coreLua },
   ]);
   if (!loaded) {
@@ -141,7 +156,7 @@ async function loadAddon(baseUrl: string): Promise<{ meta: WikiMeta; loadMs: num
   return { meta, loadMs: Math.round(performance.now() - startedAt) };
 }
 
-function render(id: number, character: { level: number; classKey: string; routeId: string }, slash: string) {
+function render(id: number, character: WikiCharacter, slash: string) {
   if (!runtime) throw new Error('运行时尚未初始化');
   const startedAt = performance.now();
 
@@ -154,6 +169,15 @@ function render(id: number, character: { level: number; classKey: string; routeI
   // 运行时的 luaErrors 是累计的：只把本次渲染新增的错误交给页面，
   // 否则用户改回有效角色后仍会看到上一次的报错。
   const errorBase = runtime.getLuaErrorCount();
+  const specArg = character.specIndex != null ? String(Math.max(1, Math.floor(character.specIndex))) : 'nil';
+  const bandArg = JSON.stringify(character.bisBand || 'auto');
+  const viewArg = JSON.stringify(character.bisView || 'recommend');
+  const srcArg = JSON.stringify(character.bisSourceFilter || 'all');
+  const profArg = JSON.stringify(character.bisProfMode || 'auto');
+  runtime.execLua(
+    `if WoWF_BisGuide and WoWF_BisGuide._ApplyWebOverrides then WoWF_BisGuide._ApplyWebOverrides({ specIndex = ${specArg}, bisBand = ${bandArg}, bisView = ${viewArg}, bisSourceFilter = ${srcArg}, bisProfMode = ${profArg} }) end`,
+    'apply-web-overrides.lua'
+  );
   runtime.runSlashCommand(slash);
   const snapshot = runtime.getSnapshot();
   snapshot.luaErrors = snapshot.luaErrors.slice(errorBase);

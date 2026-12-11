@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,11 +12,12 @@ const WOWF_ADDON_DIR = path.resolve(WOWF_LOCALES_DIR, '../../addons/WoWF');
 // 打包只读这份随仓库提交的本地文件，构建期不再请求任何外部站点；
 // 需要刷新时，请生成新的 scripts/locales/wowf-dataset.json 并提交。
 const WOWF_SNAPSHOT_FILE = path.join(WOWF_LOCALES_DIR, 'wowf-dataset.json');
-
-// 16 个新增第三方声望的任务快照（由 scripts/generate-reputation-data.mjs 生成）
-const REPUTATION_DATA = JSON.parse(
-  fs.readFileSync(path.join(WOWF_LOCALES_DIR, 'wowf-reputation-data.json'), 'utf8')
-);
+const WOWF_REPUTATION_FILE = path.join(WOWF_LOCALES_DIR, 'wowf-reputation-data.json');
+const WOWF_BIS_FILE = path.join(WOWF_LOCALES_DIR, 'wowf-bis-data.json');
+const WOWF_SELF_FILE = fileURLToPath(import.meta.url);
+const WIKI_BUILDER_FILE = path.resolve(WOWF_LOCALES_DIR, '../build-wiki-assets.mjs');
+/** 上游 QuestieDB 缓存位置（仅用于读取任务前置；文件可能不存在） */
+const QUESTIE_DB_CACHE_PATH = path.resolve(WOWF_LOCALES_DIR, '../../.cache/upstream-addons/questie-db-forever.zip');
 
 function readWoWFLuaFile(filename) {
   return fs.readFileSync(path.join(WOWF_ADDON_DIR, filename), 'utf8').replace(/\r\n|\r/g, '\n');
@@ -38,7 +40,7 @@ function getAutoWowfVersion(rev = 'HEAD') {
   try {
     const raw = execFileSync(
       'git',
-      ['rev-list', '--count', rev, '--', 'scripts/locales/wowf.js', 'scripts/locales/wowf-dataset.json', 'addons/WoWF'],
+      ['rev-list', '--count', rev, '--', 'scripts/locales/wowf.js', 'scripts/locales/wowf-dataset.json', 'scripts/locales/wowf-bis-data.json', 'addons/WoWF'],
       { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
     ).trim();
     const count = Number.parseInt(raw, 10);
@@ -1694,7 +1696,7 @@ function normalizeWowfString(str) {
   });
 }
 
-function normalizeWowfDatasetText(dataset) {
+export function normalizeWowfDatasetText(dataset) {
   if (!dataset || typeof dataset !== 'object') return;
   const walk = node => {
     if (!node || typeof node !== 'object') return;
@@ -2137,6 +2139,10 @@ function decodeCborValue(buf, state = { offset: 0 }) {
 /**
  * 从本地缓存的 questie-db-forever.zip 读取无限服官方 QuestieDB 的任务前置关系 (preQuestSingle / preQuestGroup)
  * 用于补全任务链前置
+ *
+ * 读取时顺手把「实际使用的那份缓冲」的摘要记到 dbMap._sourceDigest 上（无缓存时为 'none'），
+ * 让网页百科的输入摘要能反映 QuestieDB 的真实内容——否则先无缓存生成、再补一份能补全任务的
+ * 缓存后，普通构建仍会误判输入未变而复用旧的 data.lua。
  */
 async function loadQuestiePrereqs(cacheDir, zipFilename = 'questie-db-forever.zip', zipBuffer = null) {
   const dbMap = new Map();
@@ -2145,9 +2151,13 @@ async function loadQuestiePrereqs(cacheDir, zipFilename = 'questie-db-forever.zi
     let buf = zipBuffer;
     if (!buf) {
       const zipPath = path.join(cacheDir, zipFilename);
-      if (!fs.existsSync(zipPath)) return dbMap;
+      if (!fs.existsSync(zipPath)) {
+        dbMap._sourceDigest = 'none';
+        return dbMap;
+      }
       buf = fs.readFileSync(zipPath);
     }
+    dbMap._sourceDigest = crypto.createHash('sha256').update(buf).digest('hex');
     const zip = await JSZip.loadAsync(buf);
     const tocFile = zip.file('QuestieDB/QuestieDB_Forever.toc') || zip.file('QuestieDB/QuestieDB_Camelot.toc');
     if (!tocFile) return dbMap;
@@ -3084,9 +3094,10 @@ function loadWowfSnapshot() {
       `[WoWF] 缺少数据快照 ${WOWF_SNAPSHOT_FILE}；该文件随仓库提交，请确认未被误删。`
     );
   }
+  const snapshotBuf = fs.readFileSync(WOWF_SNAPSHOT_FILE);
   let snapshot;
   try {
-    snapshot = JSON.parse(fs.readFileSync(WOWF_SNAPSHOT_FILE, 'utf8'));
+    snapshot = JSON.parse(snapshotBuf.toString('utf8'));
   } catch (err) {
     throw new Error(`[WoWF] 数据快照解析失败：${err.message}`);
   }
@@ -3094,7 +3105,47 @@ function loadWowfSnapshot() {
   if (reason) {
     throw new Error(`[WoWF] 数据快照内容不完整：${reason}（${WOWF_SNAPSHOT_FILE}）`);
   }
-  return snapshot;
+  return { snapshot, snapshotBuf };
+}
+
+/** 计算当前磁盘（或指定构建缓冲）的网页百科输入摘要，防止同名文件并发更新时沿用过期产物 */
+export function computeWikiInputDigest(overrides = {}) {
+  const hash = crypto.createHash('sha256');
+  const readNormalizedLua = (name) => Buffer.from(readWoWFLuaFile(name), 'utf8');
+  const entries = [
+    ['wowf-dataset.json', overrides.snapshotBuf ?? fs.readFileSync(WOWF_SNAPSHOT_FILE)],
+    ['wowf-reputation-data.json', overrides.repBuf ?? fs.readFileSync(WOWF_REPUTATION_FILE)],
+    ['wowf-bis-data.json', overrides.bisBuf ?? fs.readFileSync(WOWF_BIS_FILE)],
+    ['WoWF.lua', overrides.coreLua != null ? Buffer.from(overrides.coreLua, 'utf8') : readNormalizedLua('WoWF.lua')],
+    ['CraftArb.lua', overrides.craftLua != null ? Buffer.from(overrides.craftLua, 'utf8') : readNormalizedLua('CraftArb.lua')],
+    ['BisGuide.lua', overrides.bisLua != null ? Buffer.from(overrides.bisLua, 'utf8') : readNormalizedLua('BisGuide.lua')],
+    ['wowf.js', overrides.wowfJsBuf ?? fs.readFileSync(WOWF_SELF_FILE)],
+    ['build-wiki-assets.mjs', overrides.builderBuf ?? (fs.existsSync(WIKI_BUILDER_FILE) ? fs.readFileSync(WIKI_BUILDER_FILE) : Buffer.alloc(0))],
+  ];
+  // QuestieDB 内容参与任务链补全，必须进摘要。调用方应传入「实际被使用的那份缓冲」的摘要；
+  // 没传时才退回读磁盘缓存，这样单独的 npm run build 也能感知缓存变化。
+  const questieDigest = overrides.questieDigest ?? hashFileDigest(QUESTIE_DB_CACHE_PATH);
+  for (const [label, buf] of entries) {
+    hash.update(label);
+    hash.update('\0');
+    hash.update(buf);
+    hash.update('\0');
+  }
+  hash.update('questie-db-forever.zip');
+  hash.update('\0');
+  hash.update(questieDigest);
+  hash.update('\0');
+  return hash.digest('hex');
+}
+
+/** 文件不存在时返回 'none'，与「无缓存」这一状态显式区分 */
+function hashFileDigest(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) return 'none';
+    return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+  } catch {
+    return 'none';
+  }
 }
 
 /**
@@ -3122,8 +3173,12 @@ function cloneSnapshotValue(value) {
  * @param {Buffer | { questieDbBuf?: Buffer | null, useSnapshotOnly?: boolean, snapshot?: any } | null} questieSource
  * @returns {Promise<any>}
  */
-async function buildWoWFDataset(cacheDir, _getHeaders, questieSource = null) {
-  const snapshot = loadWowfSnapshot();
+export async function buildWoWFDataset(cacheDir, _getHeaders, questieSource = null) {
+  const { snapshot, snapshotBuf } = loadWowfSnapshot();
+  const repBuf = fs.readFileSync(WOWF_REPUTATION_FILE);
+  const bisBuf = fs.readFileSync(WOWF_BIS_FILE);
+  const reputationData = JSON.parse(repBuf.toString('utf8'));
+  const bisData = JSON.parse(bisBuf.toString('utf8'));
 
   // 先预填 12 大专业冲级与无限服特色指南元数据（人工校对的坐标版始终优先于快照里的纯文字版）
   const professionsMap = new Map();
@@ -3247,6 +3302,11 @@ async function buildWoWFDataset(cacheDir, _getHeaders, questieSource = null) {
   let livePrereqs = useSnapshotOnly
     ? null
     : await loadQuestiePrereqs(cacheDir, 'questie-db-forever.zip', questieDbBuf);
+  // 记录实际送给 loadQuestiePrereqs 的那份缓冲的摘要：打包路径传进来的是内存 Buffer，
+  // 此时绝不能改用磁盘上的另一份文件来算摘要，否则产物与摘要会脱节。
+  const questieDigest = useSnapshotOnly
+    ? 'snapshot-only'
+    : (livePrereqs && livePrereqs._sourceDigest) || 'none';
   // 缓存可能残缺（缺前置任务分片/解析出错）：此时宁可不补全，也不要让半截数据覆盖快照里的 preId
   if (livePrereqs && (livePrereqs.size === 0 || (livePrereqs._parseErrors || 0) > 0)) {
     console.warn('[WoWF] QuestieDB 数据不可用或不完整，跳过任务补全并使用仓库快照的区域索引。');
@@ -3277,9 +3337,14 @@ async function buildWoWFDataset(cacheDir, _getHeaders, questieSource = null) {
     professions: professionsList,
     foreverSystems: FOREVER_SYSTEMS_DATA,
     factionQuests: FACTION_QUESTS_DATA,
-    reputationGuides: REPUTATION_DATA,
+    reputationGuides: reputationData,
+    bisGuides: bisData,
     news,
   };
+  Object.defineProperty(dataset, '_sourceBuffers', {
+    value: { snapshotBuf, repBuf, bisBuf, questieDigest },
+    enumerable: false,
+  });
   if (useSnapshotOnly && prevalidatedSnapshot) {
     dataset.zoneQuests = prevalidatedSnapshot.zoneQuests;
     dataset.zoneAreaIds = prevalidatedSnapshot.zoneAreaIds;
@@ -3328,39 +3393,90 @@ function generateWoWFToc(version, updatedAt, dataset) {
 
 Data.lua
 CraftArb.lua
+BisGuide.lua
 WoWF.lua
 `;
 }
 
 /**
- * 生成 WoWF/Data.lua 文件内容
+ * 将大体积只读查找表序列化为紧凑单行 Lua 字面量，避免产生数万行缩进膨胀
+ * @param {any} val
+ * @returns {string}
  */
-function generateWoWFDataLua(dataset) {
-  return `-- Auto-generated from local dataset snapshot (DB v${dataset.meta.dbVersion} @ ${dataset.meta.updatedAt})
-WoWF_Data = ${toLuaValue(dataset, 0)}
-`;
+function toCompactLuaValue(val) {
+  if (val === null || val === undefined) return 'nil';
+  if (typeof val === 'boolean') return val ? 'true' : 'false';
+  if (typeof val === 'number') return Number.isFinite(val) ? String(val) : '0';
+  if (typeof val === 'string') {
+    const escaped = val
+      .replace(/\\/g, '\\\\')
+      .replace(/"/g, '\\"')
+      .replace(/\r/g, '')
+      .replace(/\n/g, '\\n');
+    return `"${escaped}"`;
+  }
+  if (Array.isArray(val)) {
+    return `{${val.map(toCompactLuaValue).join(',')}}`;
+  }
+  if (typeof val === 'object') {
+    const parts = [];
+    for (const [k, v] of Object.entries(val)) {
+      if (v === undefined || v === null) continue;
+      const isSimpleIdent = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(k);
+      const luaKey = isSimpleIdent ? k : `["${k.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"]`;
+      parts.push(`${luaKey}=${toCompactLuaValue(v)}`);
+    }
+    return `{${parts.join(',')}}`;
+  }
+  return 'nil';
 }
 
 /**
- * 把插件的三份 Lua 写入网页百科用到的静态目录。
+ * 生成 WoWF/Data.lua 文件内容
+ */
+export function generateWoWFDataLua(dataset) {
+  const { bisGuides, ...rest } = dataset;
+  let out = `-- Auto-generated from local dataset snapshot (DB v${dataset.meta.dbVersion} @ ${dataset.meta.updatedAt})
+WoWF_Data = ${toLuaValue(rest, 0)}
+`;
+  if (bisGuides && typeof bisGuides === 'object') {
+    const { items, chains, classes, ...bisMeta } = bisGuides;
+    out += `WoWF_Data.bisGuides = ${toCompactLuaValue(bisMeta)}\n`;
+    if (items) out += `WoWF_Data.bisGuides.items = ${toCompactLuaValue(items)}\n`;
+    if (chains) out += `WoWF_Data.bisGuides.chains = ${toCompactLuaValue(chains)}\n`;
+    if (classes) out += `WoWF_Data.bisGuides.classes = ${toCompactLuaValue(classes)}\n`;
+  }
+  return out;
+}
+
+/**
+ * 把插件的四份 Lua 写入网页百科用到的静态目录。
  *
  * 网页「无限百科」页面直接读这些文件，而不是去抓 wowf.zip：
  * .zip 链接常被下载器（迅雷等）浏览器扩展拦截，fetch 会拿到空响应。
  *
  * @param {string} wikiDir 目标目录（通常是 public/wiki）
- * @param {{ dataLua: string, coreLua: string, craftLua: string }} assets
+ * @param {{ dataLua: string, coreLua: string, craftLua: string, bisLua: string }} assets
  */
 function writeWikiAssets(wikiDir, assets) {
   fs.mkdirSync(wikiDir, { recursive: true });
+  const inputDigest = assets.inputDigest || computeWikiInputDigest(assets);
+  const outputHashes = {};
   const files = [
     ['data.lua', assets.dataLua],
     ['core.lua', assets.coreLua],
     ['craftarb.lua', assets.craftLua],
+    ['bisguide.lua', assets.bisLua],
   ];
+  for (const [name, content] of files) {
+    outputHashes[name] = crypto.createHash('sha256').update(content, 'utf8').digest('hex');
+  }
+  files.push(['.manifest.json', JSON.stringify({ digest: inputDigest, outputs: outputHashes }, null, 2)]);
   // 先全部写临时文件，再统一重命名：中途失败时旧文件保持完整，
-  // 下游按修改时间复用资源时不会把“写了一半”的产物当成有效内容。
+  // 下游按内容摘要复用资源时不会把“写了一半”的产物当成有效内容。
+  const runTag = `${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
   const tempPaths = files.map(([name, content]) => {
-    const tempPath = path.join(wikiDir, `.${name}.tmp`);
+    const tempPath = path.join(wikiDir, `.${name}.${runTag}.tmp`);
     fs.writeFileSync(tempPath, content);
     return [tempPath, path.join(wikiDir, name)];
   });
@@ -3392,17 +3508,36 @@ function writeWikiAssets(wikiDir, assets) {
  * @returns {Promise<string>} 实际写入的 wiki 目录
  */
 export async function buildWoFWikiAssets(publicDir, cacheDir) {
+  const wowfJsBuf = fs.readFileSync(WOWF_SELF_FILE);
+  const builderBuf = fs.existsSync(WIKI_BUILDER_FILE) ? fs.readFileSync(WIKI_BUILDER_FILE) : Buffer.alloc(0);
+  const coreLua = readWoWFLuaFile('WoWF.lua');
+  const craftLua = readWoWFLuaFile('CraftArb.lua');
+  const bisLua = readWoWFLuaFile('BisGuide.lua');
   const dataset = await buildWoWFDataset(cacheDir, () => ({}), null);
   // 最终区域索引必须完整，否则网页的任务链页签会缺数据；不要带着无效索引“构建成功”
   if (!isValidZoneQuestsData(dataset.zoneQuests, dataset.zoneAreaIds)) {
     throw new Error('[WoWF] 区域任务链索引无效（zoneQuests/zoneAreaIds），请确认数据快照或 QuestieDB 缓存完整。');
   }
+  const sourceBuffers = dataset._sourceBuffers || {};
+  const inputDigest = computeWikiInputDigest({
+    snapshotBuf: sourceBuffers.snapshotBuf,
+    repBuf: sourceBuffers.repBuf,
+    bisBuf: sourceBuffers.bisBuf,
+    questieDigest: sourceBuffers.questieDigest,
+    coreLua,
+    craftLua,
+    bisLua,
+    wowfJsBuf,
+    builderBuf,
+  });
   normalizeWowfDatasetText(dataset);
   const wikiDir = path.join(publicDir, 'wiki');
   writeWikiAssets(wikiDir, {
     dataLua: generateWoWFDataLua(dataset),
-    coreLua: readWoWFLuaFile('WoWF.lua'),
-    craftLua: readWoWFLuaFile('CraftArb.lua'),
+    coreLua,
+    craftLua,
+    bisLua,
+    inputDigest,
   });
   return wikiDir;
 }
@@ -3421,6 +3556,7 @@ export async function buildWoWFAddon(outputDir, cacheDir, _getHeaders, questieDb
   // 版本号基于打包开始时的提交计算，确保与本次读到的快照/源码属于同一提交
   const buildVersion = getAutoWowfVersion(headSnapshot || 'HEAD');
   const craftLuaContent = readWoWFLuaFile('CraftArb.lua');
+  const bisLuaContent = readWoWFLuaFile('BisGuide.lua');
   const coreLuaContent = readWoWFLuaFile('WoWF.lua');
 
   console.log('Building 巫妖王的无限百科 from local dataset snapshot (no network access)...');
@@ -3443,6 +3579,7 @@ export async function buildWoWFAddon(outputDir, cacheDir, _getHeaders, questieDb
   zip.file('WoWF/WoWF.toc', tocContent);
   zip.file('WoWF/Data.lua', dataLuaContent);
   zip.file('WoWF/CraftArb.lua', craftLuaContent);
+  zip.file('WoWF/BisGuide.lua', bisLuaContent);
   zip.file('WoWF/WoWF.lua', coreLuaContent);
 
   const outPath = path.join(outputDir, 'wowf.zip');
@@ -3458,7 +3595,17 @@ export async function buildWoWFAddon(outputDir, cacheDir, _getHeaders, questieDb
   // Wiki 资源属于附加产物：写入失败只告警，不能让 zip 收尾、TOC 校验与版本清单写盘被跳过。
   // npm 的 prebuild 钩子会在构建前端时再生成一次，缺文件也能自愈。
   try {
-    writeWikiAssets(wikiDir, { dataLua: dataLuaContent, coreLua: coreLuaContent, craftLua: craftLuaContent });
+    const sourceBuffers = dataset._sourceBuffers || {};
+    const inputDigest = computeWikiInputDigest({
+      snapshotBuf: sourceBuffers.snapshotBuf,
+      repBuf: sourceBuffers.repBuf,
+      bisBuf: sourceBuffers.bisBuf,
+      questieDigest: sourceBuffers.questieDigest,
+      coreLua: coreLuaContent,
+      craftLua: craftLuaContent,
+      bisLua: bisLuaContent,
+    });
+    writeWikiAssets(wikiDir, { dataLua: dataLuaContent, coreLua: coreLuaContent, craftLua: craftLuaContent, bisLua: bisLuaContent, inputDigest });
   } catch (err) {
     console.warn(`[!] 网页百科资源写入失败（不影响插件包）：${err.message}`);
   }

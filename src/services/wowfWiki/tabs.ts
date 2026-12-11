@@ -14,6 +14,7 @@ export const WIKI_TABS: WikiTab[] = [
   { id: 'class', label: '职业与天赋', slash: '/wowf class' },
   { id: 'macro', label: '一键宏库', slash: '/wowf macro' },
   { id: 'dungeon', label: '地下城百科', slash: '/wowf dungeon' },
+  { id: 'bis', label: 'BiS配装', slash: '/wowf bis' },
   { id: 'news', label: '专业&无限特色', slash: '/wowf news' },
   { id: 'rep', label: '声望', slash: '/wowf rep' },
   { id: 'cmd', label: '无限服速查', slash: '/wowf cmd' },
