@@ -1,0 +1,109 @@
+name: Live Deployment Health Check
+
+# 定时巡检生产站点：验证插件包、OpenMap 分片、网页百科资源与桌面安装包都能正常下载。
+# 与 deploy.yml 的部署后校验共用 scripts/verify-live-deploy.mjs，区别是这里没有本地构建产物，
+# 期望值全部来自仓库提交的版本清单 —— 用于发现「线上悄悄回退 / 分片 404 / 手动改坏」。
+on:
+  schedule:
+    # 每天 3 次（北京时间 09:17、15:17、21:17），避开整点高峰与 auto-sync 的 :37
+    - cron: '17 1,7,13 * * *'
+  workflow_dispatch:
+    inputs:
+      base:
+        description: '要校验的站点地址'
+        required: false
+        default: 'https://wow.lich.tech'
+      skip_parts:
+        description: '跳过 OpenMap 分片（只跑轻量项）'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: live-health-check
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Verify Live Deployment
+        id: verify
+        shell: bash
+        env:
+          BASE_URL: ${{ inputs.base || 'https://wow.lich.tech' }}
+          SKIP_PARTS: ${{ inputs.skip_parts && '1' || '0' }}
+        run: |
+          set -o pipefail
+          args=(--base "${BASE_URL}" --retries 5)
+          if [ "${SKIP_PARTS}" = "1" ]; then args+=(--skip-parts); fi
+          node scripts/verify-live-deploy.mjs "${args[@]}" 2>&1 | tee live-check.log
+
+      - name: Summarize Result
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo '## 线上部署巡检'
+            echo
+            echo '```'
+            tail -n 40 live-check.log 2>/dev/null || echo '(无日志)'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Verification Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-deploy-check-${{ github.run_id }}
+          path: |
+            .cache/live-deploy-check.json
+            live-check.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+      # 只有定时巡检失败才提 issue（手工触发失败通常是在排查途中，不必开单）
+      - name: Open Issue On Scheduled Failure
+        if: failure() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          title='线上部署巡检失败'
+          existing=$(gh issue list --state open --search "in:title ${title}" --json number --jq '.[0].number // empty' 2>/dev/null || true)
+          body=$(cat <<EOF
+          \`scripts/verify-live-deploy.mjs\` 对生产站点的巡检未通过。
+
+          - 站点：https://wow.lich.tech
+          - 运行：${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          - 时间：$(date -u '+%Y-%m-%d %H:%M UTC')
+
+          \`\`\`
+          $(tail -n 40 live-check.log 2>/dev/null || echo '(无日志)')
+          \`\`\`
+          EOF
+          )
+          if [ -n "${existing}" ]; then
+            gh issue comment "${existing}" --body "${body}"
+            echo "已在 #${existing} 追加失败详情"
+          else
+            gh issue create --title "${title}" --body "${body}"
+          fi
