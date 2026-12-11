@@ -114,9 +114,15 @@ function writeUpstreamCache(cacheName, buf, sourceUrl, releaseTag) {
   } catch (cacheErr) {
     console.warn(`[Warn] Failed to update upstream cache ${cachePath}: ${cacheErr.message}`);
   } finally {
-    fs.rmSync(cacheTmp, { force: true });
-    fs.rmSync(sourceTmp, { force: true });
-    fs.rmSync(tagTmp, { force: true });
+    // 清理只是尽力而为：缓存目录若被同名普通文件占位，路径解析会抛 ENOTDIR（force: true 不会吞掉该错误），
+    // 不能让清理失败把已经成功下载的内容一起丢掉。
+    for (const tmpPath of [cacheTmp, sourceTmp, tagTmp]) {
+      try {
+        fs.rmSync(tmpPath, { force: true });
+      } catch (cleanupErr) {
+        console.warn(`[Warn] Failed to clean up temp cache file ${tmpPath}: ${cleanupErr.message}`);
+      }
+    }
   }
 }
 
