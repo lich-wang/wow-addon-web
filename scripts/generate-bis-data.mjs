@@ -92,7 +92,30 @@ function normalizeSlotName(rawSlot) {
   return rawSlot;
 }
 
-function parseChosenSlots(chosenRows) {
+/**
+ * BisGuide.lua 的 SLOT_DEFS 能遍历到的部位键。
+ * 上游若把 Shoulder 写成 Shoulders 之类，物品 ID 仍是正数，光看 ID 会误判「有目标」；
+ * 但 Lua 侧根本不会遍历这个键，该档位/等级实际没有可展示的目标。
+ */
+const LUA_SLOT_KEYS = new Set([
+  'Head', 'Neck', 'Shoulder', 'Back', 'Chest', 'Wrist', 'Hands', 'Waist', 'Legs', 'Feet',
+  'Finger1', 'Finger2', 'Trinket1', 'Trinket2', 'Weapon', 'OffHand', 'Ranged',
+]);
+
+/** 规范化后是否仍是 Lua 能识别的部位（未知部位会被记下来让构建失败，而不是静默通过） */
+function isLuaSlot(slot) {
+  return LUA_SLOT_KEYS.has(slot);
+}
+
+/** 收集本次生成过程中出现过的、Lua 无法识别的部位名 */
+const unrecognizedSlots = new Map(); // slot -> 首次出现位置，仅用于报错定位
+
+function noteSlot(slot, where) {
+  if (!slot || isLuaSlot(slot)) return;
+  if (!unrecognizedSlots.has(slot)) unrecognizedSlots.set(slot, where);
+}
+
+function parseChosenSlots(chosenRows, where = '') {
   const bis = {};
   let fingerCount = 0;
   let trinketCount = 0;
@@ -107,13 +130,15 @@ function parseChosenSlots(chosenRows) {
       trinketCount += 1;
       if (trinketCount <= 2) bis[`Trinket${trinketCount}`] = itemId;
     } else {
-      bis[normalizeSlotName(rawSlot)] = itemId;
+      const slot = normalizeSlotName(rawSlot);
+      noteSlot(slot, where);
+      if (isLuaSlot(slot)) bis[slot] = itemId;
     }
   }
   return bis;
 }
 
-function parseLevelEntries(entries) {
+function parseLevelEntries(entries, where = '') {
   const map = {};
   let fingerCount = 0;
   let trinketCount = 0;
@@ -128,7 +153,9 @@ function parseLevelEntries(entries) {
       trinketCount += 1;
       if (trinketCount <= 2) map[`Trinket${trinketCount}`] = itemId;
     } else {
-      map[normalizeSlotName(rawSlot)] = itemId;
+      const slot = normalizeSlotName(rawSlot);
+      noteSlot(slot, where);
+      if (isLuaSlot(slot)) map[slot] = itemId;
     }
   }
   return map;
@@ -149,7 +176,7 @@ function parseFactionBlocks(html) {
   return results;
 }
 
-function encodeDiffTimeline(levelMap) {
+function encodeDiffTimeline(levelMap, where = '') {
   const levels = Object.keys(levelMap)
     .map(Number)
     .filter(n => Number.isFinite(n))
@@ -157,7 +184,7 @@ function encodeDiffTimeline(levelMap) {
   const diff = {};
   let prev = {};
   for (const lv of levels) {
-    const cur = parseLevelEntries(levelMap[String(lv)]);
+    const cur = parseLevelEntries(levelMap[String(lv)], where ? `${where} Lv.${lv}` : '');
     const delta = {};
     let changed = false;
     for (const [slot, id] of Object.entries(cur)) {
@@ -342,7 +369,8 @@ async function run() {
         if (!sp) continue;
         if (!sp.bands[band]) sp.bands[band] = {};
 
-        const bis = parseChosenSlots(blk.gear.c);
+        const bandVariantKey = `${blk.faction}|${blk.prof === 'both' ? 'all' : blk.prof}`;
+        const bis = parseChosenSlots(blk.gear.c, `${cls.key}.${blk.spec} band ${band} (${bandVariantKey})`);
         const alts = {};
         for (const [rawSlot, idList] of Object.entries(blk.gear.o || {})) {
           if (rawSlot === 'Shirt' || rawSlot === 'Tabard') continue;
@@ -428,7 +456,9 @@ async function run() {
         .sort((a, b) => a - b);
       const minLv = rawLevels[0];
       const maxLv = rawLevels[rawLevels.length - 1];
-      const startMap = minLv != null ? parseLevelEntries(tVal.l[String(minLv)]) : {};
+      const startMap = minLv != null
+        ? parseLevelEntries(tVal.l[String(minLv)], `${cls.key}.${specKey} ${faction}|${prof} Lv.${minLv}`)
+        : {};
       const startNonZero = Object.values(startMap).filter(id => id > 0).length;
       const missingLevels = [];
       const emptyLevels = [];
@@ -437,7 +467,7 @@ async function run() {
         if (!Array.isArray(rawEntry)) {
           missingLevels.push(lv);
         } else {
-          const lvMap = parseLevelEntries(rawEntry);
+          const lvMap = parseLevelEntries(rawEntry, `${cls.key}.${specKey} ${faction}|${prof} Lv.${lv}`);
           const nonZero = Object.values(lvMap).filter(id => id > 0).length;
           if (nonZero <= 0) emptyLevels.push(lv);
         }
@@ -447,7 +477,7 @@ async function run() {
           if (Number(id) > 0) referencedItemIds.add(Number(id));
         }
       }
-      const diff = encodeDiffTimeline(tVal.l);
+      const diff = encodeDiffTimeline(tVal.l, `${cls.key}.${specKey} ${faction}|${prof}`);
       rawTimelineCoverage.set(`${cls.key}|${specKey}|${faction}|${prof}`, {
         levelCount: rawLevels.length,
         minLv,
@@ -464,6 +494,8 @@ async function run() {
       for (const faction of ['alliance', 'horde']) {
         const aKey = `${faction}|all`;
         const nKey = `${faction}|none`;
+        // 只有在 none 变体「真的存在且与 all 完全一致」时才省略。
+        // 若上游只有 none、没有 all，说明该阵营的专业档位是独立数据，必须保留。
         if (sp.timeline[aKey] && sp.timeline[nKey] && sameJson(sp.timeline[aKey], sp.timeline[nKey])) {
           delete sp.timeline[nKey];
         }
@@ -655,9 +687,12 @@ async function run() {
           problems.push(`${cls.key}.${sk} 缺少档位 ${bk} 的阵营配装`);
           continue;
         }
-        for (const variantKey of ['alliance|all', 'horde|all', 'alliance|none', 'horde|none']) {
-          const v = bandObj[variantKey];
-          if (!v && variantKey.endsWith('|none')) continue; // 省略与 all 完全相同的 none 变体
+        // 覆盖校验要遍历「实际存在」的每个阵营/专业变体，而不只是 all：
+        // 上游若只给某职业出了专业专有档位，那个变体才是玩家真正会看到的配装。
+        for (const [variantKey, v] of Object.entries(bandObj)) {
+          if (!variantKey.endsWith('|none') && !v?.bis) {
+            problems.push(`${cls.key}.${sk} 档位 ${bk} (${variantKey}) 缺少 bis 配装`);
+          }
           const bisVals = Object.values(v?.bis || {}).filter(id => Number(id) > 0);
           if (bisVals.length === 0) {
             problems.push(`${cls.key}.${sk} 档位 ${bk} (${variantKey}) 有效目标装备为空`);
@@ -669,7 +704,8 @@ async function run() {
           const tlKey = `${faction}|${prof}`;
           const cov = rawTimelineCoverage.get(`${cls.key}|${sk}|${faction}|${prof}`);
           const diffObj = sp.timeline?.[tlKey];
-          if (prof === 'none' && !cov && !diffObj) continue; // 省略与 all 完全相同的 none 变体
+          // 上游存在这个 none 时间轴（原始或差分）就必须完整校验；两边都没有才允许省略。
+          if (prof === 'none' && !cov && !diffObj) continue;
           if (!cov) {
             problems.push(`${cls.key}.${sk} 缺少 ${faction} (${prof}) 原始 10-60 逐级时间轴`);
           } else {
@@ -695,6 +731,11 @@ async function run() {
   }
   if (Object.keys(globalItems).length < 100) {
     problems.push(`物品库数量异常偏少: ${Object.keys(globalItems).length}`);
+  }
+  // 上游若换了部位名（如 Shoulder → Shoulders），物品 ID 仍是正数、上面按 ID 统计的校验会通过，
+  // 但 BisGuide.lua 的 SLOT_DEFS 根本遍历不到这个键，该档位在游戏里就是空的。
+  for (const [slot, where] of unrecognizedSlots) {
+    problems.push(`部位名 "${slot}" 无法被 BisGuide.lua 识别（首次出现于 ${where || '未知位置'}），请核对上游部位拼写或补充别名映射`);
   }
   if (problems.length > 0) {
     throw new Error(`BiS 快照覆盖度校验未通过（保留原有快照不覆盖）：\n  - ${problems.join('\n  - ')}`);

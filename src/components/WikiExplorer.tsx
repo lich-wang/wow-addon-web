@@ -5,6 +5,7 @@ import { WIKI_TABS } from '../services/wowfWiki/tabs';
 import { WikiClient } from '../services/wowfWiki/wikiClient';
 import type {
   BisBandOption,
+  BisProfOption,
   BisSourceFilterOption,
   BisViewOption,
   WikiCharacter,
@@ -55,6 +56,7 @@ export function WikiExplorer() {
   const [bisBand, setBisBand] = useState<BisBandOption>('auto');
   const [bisView, setBisView] = useState<BisViewOption>('recommend');
   const [bisSourceFilter, setBisSourceFilter] = useState<BisSourceFilterOption>('all');
+  const [bisProfMode, setBisProfMode] = useState<BisProfOption>('auto');
   const [tabId, setTabId] = useState('home');
   const [tabsOpen, setTabsOpen] = useState(false);
   const [renderSeq, setRenderSeq] = useState(0);
@@ -147,6 +149,7 @@ export function WikiExplorer() {
       bisBand,
       bisView,
       bisSourceFilter,
+      bisProfMode,
     };
     let cancelled = false;
     setRendering(true);
@@ -173,7 +176,7 @@ export function WikiExplorer() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [meta, level, classKey, routeId, specIndex, bisBand, bisView, bisSourceFilter, slash, getClient]);
+  }, [meta, level, classKey, routeId, specIndex, bisBand, bisView, bisSourceFilter, bisProfMode, slash, getClient]);
 
   const activeTab = WIKI_TABS.find((t) => t.id === tabId) ?? WIKI_TABS[0];
   const activeSpecName = availableSpecs.find((s) => s.index === specIndex)?.name;
@@ -357,7 +360,7 @@ export function WikiExplorer() {
 
         {/* BiS 配装页专属筛选栏（网页端只读工具条切换） */}
         {tabId === 'bis' ? (
-          <div className="grid gap-3 border-t border-slate-800/80 pt-3 sm:grid-cols-3">
+          <div className="grid gap-3 border-t border-slate-800/80 pt-3 sm:grid-cols-2 lg:grid-cols-4">
             <label className="block">
               <span className="mb-1 block text-[11px] font-medium text-slate-400">BiS 档位</span>
               <div className="relative">
@@ -408,6 +411,23 @@ export function WikiExplorer() {
                   <option value="craft">专业制造</option>
                   <option value="vendor">商人 / 声望</option>
                   <option value="pvp">PvP / 荣誉</option>
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-2.5 top-2 h-3.5 w-3.5 text-slate-500" />
+              </div>
+            </label>
+
+            {/* 与插件内「专业」按钮同义：auto 按本角色已学专业，含制造 / 不含制造可手动切换 */}
+            <label className="block">
+              <span className="mb-1 block text-[11px] font-medium text-slate-400">专业策略</span>
+              <div className="relative">
+                <select
+                  value={bisProfMode}
+                  onChange={(e) => setBisProfMode(e.target.value as BisProfOption)}
+                  className="w-full appearance-none rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 outline-none focus:border-amber-500"
+                >
+                  <option value="auto">自动（按已学专业）</option>
+                  <option value="all">含专业制造</option>
+                  <option value="none">不含专业制造</option>
                 </select>
                 <ChevronDown className="pointer-events-none absolute right-2.5 top-2 h-3.5 w-3.5 text-slate-500" />
               </div>

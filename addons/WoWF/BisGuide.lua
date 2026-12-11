@@ -1158,6 +1158,7 @@ local function EvaluateSlotAlts(ctx)
       elseif hasGearData and not cannotCompare and not effCurrentEst and not effTargetEst and not aest and not (def.key == "Weapon" and isAlt2H and hasOh and ohEstVal) then
         local altNet
         local altUnq = false
+        local altHitDelta
         if aid == currentId and not (def.key == "Weapon" and isAlt2H and hasOh) then
           altNet = 0
         else
@@ -1174,9 +1175,17 @@ local function EvaluateSlotAlts(ctx)
           local altOldEff = canApplyHitCap and max(0, min(hitCap, baseNoBoth + altRemHit + altTrans.lostHit) - baseNoBoth) or (altRemHit + altTrans.lostHit)
           local altNewEff = canApplyHitCap and max(0, min(hitCap, baseNoBoth + (ahit or 0) + altTrans.gainedHit) - baseNoBoth) or ((ahit or 0) + altTrans.gainedHit)
           altNet = (abase - altRemBase) + (altTrans.gainedBase - altTrans.lostBase) + (altNewEff - altOldEff) * hitWeight
+          altHitDelta = ((ahit or 0) + altTrans.gainedHit) - (altRemHit + altTrans.lostHit)
         end
         deltaFromTarget = primaryFullNet - altNet
         if altUnq ~= primaryLostUnquantified then deltaEstimated = true end
+        -- 天赋命中未知（canApplyHitCap 为假）时，命中上限可能吃掉一部分命中收益。
+        -- 两套换装计入的命中量相同时，上限对双方影响一致、分差不变；只有不同才标为估算。
+        if not deltaEstimated and not canApplyHitCap and hitWeight > 0 and altHitDelta ~= nil then
+          local primaryHitDelta = isPairedSlot and (paired2hSwap.combHit - paired2hSwap.eqHit)
+            or ((targetHit or 0) - (currentHit or 0))
+          if altHitDelta ~= primaryHitDelta then deltaEstimated = true end
+        end
       elseif def.key == "Weapon" and hasGearData and (targetEstimated or aest or mainHandEst or (targetIs2H and hasOh and ohEstVal) or (isAlt2H and hasOh and ohEstVal)) then
         local tgtUnit = EstimateItemPower(targetIlvl, targetQuality)
         local altUnit = EstimateItemPower(ailvl, aquality)
@@ -1575,11 +1584,17 @@ function Bis.Analyse(opts)
       local reqLv = (targetItem and tonumber(targetItem.reqLv)) or (src and tonumber(src.lv)) or 0
       local singleCanEquipNow = (reqLv == 0) or (build.level >= reqLv)
       local pairBlocked = false
+      local pairBanked = false
       local pairBlockReason = nil
       local canEquipNow = singleCanEquipNow
       if isPairedSlot then
-        canEquipNow = paired2hSwap.pairReadyToEquip == true
-        if not canEquipNow then
+        -- pairReadyToEquip 只代表「整组已持有且等级够」；是否现在就能换，还要看两件是不是都在背包。
+        -- 有一件还在银行时必须先取出来，不能显示「可直接穿戴」。
+        local pairOwnedReady = paired2hSwap.pairReadyToEquip == true
+        local pairBothInBag = paired2hSwap.pairBothInBag == true
+        canEquipNow = pairOwnedReady and pairBothInBag
+        pairBanked = pairOwnedReady and not pairBothInBag
+        if not pairOwnedReady then
           pairBlocked = true
           local partnerRole = (def.key == "Weapon") and "副手" or "主手"
           local partnerItem = (def.key == "Weapon") and paired2hSwap.ohItem or paired2hSwap.mhItem
@@ -1780,13 +1795,12 @@ function Bis.Analyse(opts)
       elseif status == "in_bag" then
         if isPairedSlot then
           if canEquipNow then
-            if paired2hSwap.pairBothInBag then
-              priorityScore = priorityScore + 800
-              tinsert(reasons, "背包已有整组，可直接穿戴")
-            else
-              priorityScore = priorityScore + 650
-              tinsert(reasons, "背包/银行已有整组，取出即可穿戴")
-            end
+            priorityScore = priorityScore + 800
+            tinsert(reasons, "背包已有整组，可直接穿戴")
+          elseif pairBanked then
+            -- 两件都已持有、但有一件还在银行：必须先取出，不能显示「可直接穿戴」
+            priorityScore = priorityScore + 650
+            tinsert(reasons, "背包/银行已有整组，取出即可穿戴")
           else
             priorityScore = priorityScore + 120
             tinsert(reasons, format("背包已有（整组暂不可换：%s）", pairBlockReason or "未满足条件"))
@@ -1800,7 +1814,7 @@ function Bis.Analyse(opts)
         end
       elseif status == "in_bank" then
         if isPairedSlot then
-          if canEquipNow then
+          if canEquipNow or pairBanked then
             priorityScore = priorityScore + 650
             tinsert(reasons, "背包/银行已有整组，取出即可穿戴")
           else
@@ -1906,6 +1920,7 @@ function Bis.Analyse(opts)
         reqLv = reqLv,
         canEquipNow = canEquipNow,
         pairBlocked = pairBlocked,
+        pairBanked = pairBanked,
         pairBlockReason = pairBlockReason,
         setBonusNext = setBonusNext,
         setBonusLost = setBonusLost,
@@ -1950,6 +1965,9 @@ function Bis.Analyse(opts)
               dungeonBuckets[groupKey] = bucket
             end
             tinsert(bucket.items, entry)
+            -- 只有「仍需去刷」的条目才进副本分组；后续同副本加权也只认这个标记，
+            -- 避免背包/银行里已有的同副本目标被额外加分并附上「共缺 N 件」的刷本理由。
+            entry.inDungeonBucket = true
             if priorityScore > bucket.maxPriority then
               bucket.maxPriority = priorityScore
             end
@@ -1960,9 +1978,11 @@ function Bis.Analyse(opts)
   end
 
   -- 4. 同副本聚集加权 & 排序推荐列表
+  -- 只给「分组里仍需获取」的条目加权：背包/银行已有的物品不需要为它再去刷副本，
+  -- 即使它和另外两件待获取目标同副本，也不该因此提前。
   for _, rec in ipairs(recommendations) do
     local bucket = rec.groupKey and dungeonBuckets[rec.groupKey]
-    if bucket and #bucket.items >= 2 then
+    if bucket and rec.inDungeonBucket and #bucket.items >= 2 then
       rec.priorityScore = rec.priorityScore + (#bucket.items - 1) * 18
       tinsert(rec.reasons, format("同副本【%s】共缺 %d 件", bucket.name, #bucket.items))
     end

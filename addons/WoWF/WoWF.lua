@@ -4908,11 +4908,13 @@ local function RenderTabSmartMatch()
         local cmpSuffix = r.cannotCompare and "·无法比较" or ""
         if r.status == "in_bag" then
           tag = r.canEquipNow and string.format("|cff00ffcc(背包可穿%s)|r", cmpSuffix)
+            or (r.pairBanked and string.format("|cff00ffcc(整组待取出%s)|r", cmpSuffix)
             or (r.pairBlocked and string.format("|cff00ffcc(背包·待配齐%s)|r", cmpSuffix)
-            or string.format("|cff00ffcc(背包·Lv.%d%s)|r", r.reqLv or 1, cmpSuffix))
+            or string.format("|cff00ffcc(背包·Lv.%d%s)|r", r.reqLv or 1, cmpSuffix)))
         elseif r.status == "in_bank" then
-          tag = r.pairBlocked and string.format("|cff00ffcc(银行·待配齐%s)|r", cmpSuffix)
-            or string.format("|cff00ffcc(银行已有%s)|r", cmpSuffix)
+          tag = r.pairBanked and string.format("|cff00ffcc(整组待取出%s)|r", cmpSuffix)
+            or (r.pairBlocked and string.format("|cff00ffcc(银行·待配齐%s)|r", cmpSuffix)
+            or string.format("|cff00ffcc(银行已有%s)|r", cmpSuffix))
         elseif r.status == "empty_slot" then
           tag = "|cffff5555(空槽补齐)|r"
         elseif bisRes.hasGearData then
@@ -7628,6 +7630,8 @@ local function FormatBisStatusTag(entry, hasGearData)
     local cmpSuffix = entry.cannotCompare and "·无法比较" or ""
     if entry.canEquipNow then
       return string.format("|cff00ffcc[背包已有·可穿%s]|r", cmpSuffix)
+    elseif entry.pairBanked then
+      return string.format("|cff00ffcc[整组已持有·待从银行取出%s]|r", cmpSuffix)
     elseif entry.pairBlocked then
       return string.format("|cff00ffcc[背包已有·待配齐%s]|r", cmpSuffix)
     end
@@ -7636,6 +7640,8 @@ local function FormatBisStatusTag(entry, hasGearData)
     local cmpSuffix = entry.cannotCompare and "·无法比较" or ""
     if entry.canEquipNow then
       return string.format("|cff00ffcc[银行已有·可穿%s]|r", cmpSuffix)
+    elseif entry.pairBanked then
+      return string.format("|cff00ffcc[整组已持有·待从银行取出%s]|r", cmpSuffix)
     elseif entry.pairBlocked then
       return string.format("|cff00ffcc[银行已有·待配齐%s]|r", cmpSuffix)
     end
@@ -8132,6 +8138,7 @@ if WoWF_BisGuide then
     state.bisBand = opts.bisBand or "auto"
     state.bisView = opts.bisView or "recommend"
     state.bisSourceFilter = opts.bisSourceFilter or "all"
+    state.bisProfMode = opts.bisProfMode or "auto"
   end
 end
 end

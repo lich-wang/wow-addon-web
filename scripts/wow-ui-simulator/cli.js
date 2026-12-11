@@ -353,8 +353,14 @@ async function main() {
       }
     }
     if (opts.assert && cmd === '/wowf bis') {
-      if (cards.some((c) => c.title.includes('数据或引擎未加载')) || !cards.some((c) => c.title.includes('[BiS配装]'))) {
-        console.error('[Assert Failed] /wowf bis 主预览未能加载当前源码对应 BiS 数据!');
+      // 只认「真的渲染出配装方案」：`[BiS配装] 暂无匹配数据` 这类占位卡既有前缀又不含「数据或引擎未加载」，
+      // 光凭这两点会放过空报告。正常总览一定会带「当前方案:」，即使没有待提升装备也能通过。
+      const hasPlaceholder = cards.some((c) => c.title.includes('数据或引擎未加载') || c.title.includes('暂无匹配数据'));
+      const hasOverview = cards.some(
+        (c) => c.title.includes('[BiS配装]') && `${c.title}\n${c.body}`.includes('当前方案:')
+      );
+      if (hasPlaceholder || !hasOverview) {
+        console.error('[Assert Failed] /wowf bis 主预览未能加载当前源码对应 BiS 数据（缺少「当前方案:」总览卡）!');
         assertionFailed = true;
       }
     }
@@ -1659,7 +1665,9 @@ async function main() {
     const mainFrame = Object.values(finalSnap.frames).find((f) => f.name === 'WoWFMainFrame');
     const scroll = Object.values(finalSnap.frames).find((f) => f.name === 'WoWFMainScrollFrame');
     const mainW = mainFrame?.width || 0;
-    const expectedTabs = ['智能匹配', '升级路线', '职业与天赋', '一键宏库', '地下城百科', '专业&无限特色', '声望', '无限服速查', '制造套利'];
+    // 与 WoWF.lua 的 TAB_DEFS 严格同序同数（含「BiS配装」）：只有把新页签也纳入几何断言，
+    // 单个按钮与相邻按钮重叠才会被常规/宽字形两种布局检查发现。
+    const expectedTabs = ['智能匹配', '升级路线', '职业与天赋', '一键宏库', '地下城百科', 'BiS配装', '专业&无限特色', '声望', '无限服速查', '制造套利'];
     const inspectTabGeometry = (snap) => {
       const mf = Object.values(snap.frames).find((f) => f.name === 'WoWFMainFrame');
       const sf = Object.values(snap.frames).find((f) => f.name === 'WoWFMainScrollFrame');
@@ -1690,9 +1698,9 @@ async function main() {
 
     const normalGeo = inspectTabGeometry(finalSnap);
     layoutAndMageChecks.push(['主窗口加宽>=920', mainW >= 920 && Boolean(scroll)]);
-    layoutAndMageChecks.push(['9个页签全部在主窗边界内且不遮挡滚动区', normalGeo.inBounds]);
-    layoutAndMageChecks.push(['9个页签彼此不重叠', !normalGeo.overlaps]);
-    layoutAndMageChecks.push(['常规宽度下9个页签单行显示', normalGeo.rows === 1]);
+    layoutAndMageChecks.push(['10个页签全部在主窗边界内且不遮挡滚动区', normalGeo.inBounds]);
+    layoutAndMageChecks.push(['10个页签彼此不重叠', !normalGeo.overlaps]);
+    layoutAndMageChecks.push(['常规宽度下10个页签单行显示', normalGeo.rows === 1]);
 
     // 极端超宽页签字体下验证自动换行与滚动区避让兜底
     const wrapHookLua = `
@@ -3995,34 +4003,65 @@ async function main() {
         end
       end
 
-      -- Lv55 持双手 11750 且包内仅有 18316（缺主手 13964 需 Lv57）：不可标「可直接穿戴」或+800；Lv60 同时持有双件才可穿+800
+      -- 配对就绪的三组独立用例：
+      --   ① Lv55 持双手 11750、包内仅有 18316（缺主手 13964，且 13964 需 Lv57）：不可标「可直接穿戴」或 +800
+      --   ② Lv60 只持副手 18316（缺主手）：同样不可标「可直接穿戴」
+      --   ③ Lv60 两件都在背包：可穿 +800，保留成功对照
+      local function pickOffHand(res)
+        for _, e in ipairs(res and res.bySlot or {}) do
+          if e.slotKey == "OffHand" then return e end
+        end
+        return nil
+      end
+      local function hasReason(entry, needle)
+        for _, txt in ipairs(entry and entry.reasons or {}) do
+          if string.find(txt, needle, 1, true) then return true end
+        end
+        return false
+      end
+
       local lv55PairBlockedRes = bis.Analyse({
         classKey = "MAGE", specObj = "奥术", faction = "alliance", level = 55, band = "60",
         gearOverride = { hasGearData = true, equipped = { Weapon = 11750 }, equippedLinks = {}, bagItems = { [18316] = 1 }, bankItems = {} }
       })
-      local lv55OhEntry, lv55OhReadyTxt, lv55OhPairReason = nil, false, false
-      for _, e in ipairs(lv55PairBlockedRes and lv55PairBlockedRes.bySlot or {}) do
-        if e.slotKey == "OffHand" then
-          lv55OhEntry = e
-          for _, txt in ipairs(e.reasons or {}) do
-            if string.find(txt, "可直接穿戴", 1, true) then lv55OhReadyTxt = true end
-            if string.find(txt, "女巫之刃", 1, true) and string.find(txt, "Lv.57", 1, true) then lv55OhPairReason = true end
-          end
-        end
-      end
+      local lv55OhEntry = pickOffHand(lv55PairBlockedRes)
+      local lv55OhPairReason = hasReason(lv55OhEntry, "女巫之刃") and hasReason(lv55OhEntry, "Lv.57")
+
+      -- ② Lv60 只持副手：缺主手，不能因为等级够就标可穿
+      local lv60OnlyOhRes = bis.Analyse({
+        classKey = "MAGE", specObj = "奥术", faction = "alliance", level = 60, band = "60",
+        gearOverride = { hasGearData = true, equipped = { Weapon = 11750 }, equippedLinks = {}, bagItems = { [18316] = 1 }, bankItems = {} }
+      })
+      local lv60OnlyOhEntry = pickOffHand(lv60OnlyOhRes)
+      local lv60OnlyOhMissingMh = hasReason(lv60OnlyOhEntry, "尚缺搭配主手")
+
+      -- ③ Lv55 两件都持有，但主手 13964 需 Lv57：等级不足，仍不可标可穿
+      local lv55BothOwnedRes = bis.Analyse({
+        classKey = "MAGE", specObj = "奥术", faction = "alliance", level = 55, band = "60",
+        gearOverride = { hasGearData = true, equipped = { Weapon = 11750 }, equippedLinks = {}, bagItems = { [13964] = 1, [18316] = 1 }, bankItems = {} }
+      })
+      local lv55BothOwnedEntry = pickOffHand(lv55BothOwnedRes)
+      local lv55BothOwnedLvBlocked = hasReason(lv55BothOwnedEntry, "搭配主手需 Lv.57")
+
       local lv60PairReadyRes = bis.Analyse({
         classKey = "MAGE", specObj = "奥术", faction = "alliance", level = 60, band = "60",
         gearOverride = { hasGearData = true, equipped = { Weapon = 11750 }, equippedLinks = {}, bagItems = { [13964] = 1, [18316] = 1 }, bankItems = {} }
       })
-      local lv60OhEntry, lv60OhReadyTxt = nil, false
-      for _, e in ipairs(lv60PairReadyRes and lv60PairReadyRes.bySlot or {}) do
-        if e.slotKey == "OffHand" then
-          lv60OhEntry = e
-          for _, txt in ipairs(e.reasons or {}) do
-            if string.find(txt, "可直接穿戴", 1, true) then lv60OhReadyTxt = true end
-          end
-        end
-      end
+      local lv60OhEntry = pickOffHand(lv60PairReadyRes)
+      local lv60OhReadyTxt = hasReason(lv60OhEntry, "可直接穿戴")
+
+      -- ④ 两件都持有、但副手还在银行：整组已齐，但必须先取出，不能显示「可直接穿戴」
+      local lv60BankedOhRes = bis.Analyse({
+        classKey = "MAGE", specObj = "奥术", faction = "alliance", level = 60, band = "60",
+        gearOverride = { hasGearData = true, equipped = { Weapon = 11750 }, equippedLinks = {}, bagItems = { [13964] = 1 }, bankItems = { [18316] = true } }
+      })
+      local lv60BankedOhEntry = pickOffHand(lv60BankedOhRes)
+      local lv60BankedOhOk = lv60BankedOhEntry ~= nil
+        and lv60BankedOhEntry.canEquipNow == false
+        and lv60BankedOhEntry.pairBanked == true
+        and lv60BankedOhEntry.pairBlocked ~= true
+        and hasReason(lv60BankedOhEntry, "取出即可穿戴")
+        and (lv60BankedOhEntry.priorityScore or 0) >= 650
 
       -- 备选缺少属性时使用同一估算规则并标记 deltaEstimated（狂怒战 Lv20：1292 vs 284386 约 +1.05）
       local fury20AltRes = bis.Analyse({
@@ -4166,14 +4205,21 @@ async function main() {
           equippedLinks = {}, bagItems = {}, bankItems = {}
         }
       })
-      local blessWristHitCapped = false
+      -- 先确认这一行确实是 250590 -> 12936 的护腕比较，再断言它没有误报命中上限；
+      -- 否则分析器漏掉护腕行时 blessWristHitCapped 也会是 false，把「没比较」误判成「没误报」。
+      local blessWristRowFound, blessWristCurId, blessWristTgtId, blessWristHitCapped = false, 0, 0, false
       for _, e in ipairs(blessRes and blessRes.bySlot or {}) do
         if e.slotKey == "Wrist" then
+          blessWristRowFound = true
+          blessWristCurId = e.currentId or 0
+          blessWristTgtId = e.targetId or 0
           for _, r in ipairs(e.reasons or {}) do
             if string.find(r, "命中已达上限", 1, true) then blessWristHitCapped = true end
           end
         end
       end
+      local blessWristOk = blessWristRowFound and blessWristCurId == 250590 and blessWristTgtId == 12936
+        and not blessWristHitCapped
 
       -- 联盟奥法 9 级共用 Lv.10 边界：当前已展示 263937，upcoming 不再重复预告 263937 且仍预告 1928
       local arcLv9Res = bis.Analyse({ classKey = "MAGE", specObj = "奥术", faction = "alliance", level = 9, band = "auto", gearOverride = { hasGearData = false, equipped = {}, bagItems = {}, bankItems = {} } })
@@ -4228,7 +4274,10 @@ async function main() {
         tostring(pairWInRec and pairOhInRec and pairWDelta > 20 and pairHasDep),
         tostring(pairOh22253Delta ~= nil and math.abs(pairOh22253Delta - 2.6) < 0.3),
         tostring(alt284386Est == true and alt284386Delta ~= nil and math.abs(alt284386Delta - 1.05) < 0.05),
-        tostring(lv55OhEntry and lv55OhEntry.status == "in_bag" and lv55OhEntry.canEquipNow == false and lv55OhEntry.pairBlocked == true and (lv55OhEntry.priorityScore or 0) < 500 and not lv55OhReadyTxt and lv55OhPairReason and lv60OhEntry and lv60OhEntry.canEquipNow == true and (lv60OhEntry.priorityScore or 0) >= 800 and lv60OhReadyTxt),
+        tostring(lv55OhEntry and lv55OhEntry.status == "in_bag" and lv55OhEntry.canEquipNow == false and lv55OhEntry.pairBlocked == true and (lv55OhEntry.priorityScore or 0) < 500 and not hasReason(lv55OhEntry, "可直接穿戴") and lv55OhPairReason and lv60OhEntry and lv60OhEntry.canEquipNow == true and (lv60OhEntry.priorityScore or 0) >= 800 and lv60OhReadyTxt
+          and lv60OnlyOhEntry ~= nil and lv60OnlyOhEntry.canEquipNow == false and lv60OnlyOhMissingMh and not hasReason(lv60OnlyOhEntry, "可直接穿戴")
+          and lv55BothOwnedEntry ~= nil and lv55BothOwnedEntry.canEquipNow == false and lv55BothOwnedLvBlocked and not hasReason(lv55BothOwnedEntry, "可直接穿戴")
+          and lv60BankedOhOk),
         tostring(bm2FeetEntry and bm2FeetEntry.noUpgrade == true and math.abs((bm2FeetEntry.deltaScore or 0) - (-9.82)) < 0.05 and not bm2FeetInRec and bm2FeetHasReason and bm3FeetEntry and bm3FeetEntry.setBonusLostUnquantified == true),
         tostring(upHas286646 and not upHas275009),
         tostring(wristRowFound and wristCurId == 226907 and wristTgtId == 226929 and wristSetBonus == nil and wristSetLost == nil),
@@ -4237,7 +4286,7 @@ async function main() {
         tostring(armsDpsWarn and armsAlt279260StatsOnly),
         tostring(alt226862Delta ~= nil and math.abs(alt226862Delta - 11.3) < 0.2),
         tostring(idx9449 > 0 and idx7689 > 0 and idx9449 < idx7689),
-        tostring(not blessWristHitCapped),
+        tostring(blessWristOk),
       }, "|"))
     `, 'bis-engine-assertions.lua');
     const emittedBis = mageRt.takeEmittedStrings();
@@ -4414,6 +4463,13 @@ async function main() {
     webRt.destroy();
 
     // 3. 首页摘要与 BiS 标签页均不误报「全部毕业」（16/17毕业且包内负收益饰品被排除）
+    // 各运行时的 Lua 错误必须在 destroy() 之前收集：destroy 之后就拿不到了，
+    // 而「卡片画出来了、之后才报错」正是最容易被断言漏掉的情况。
+    const bisRuntimeErrors = [];
+    const collectLuaErrors = (label, rt) => {
+      const errs = rt.getSnapshot().luaErrors || [];
+      for (const e of errs) bisRuntimeErrors.push(`${label}: ${e.message}`);
+    };
     const almostDoneRt = new WoWSimulatorRuntime({
       level: 60,
       classKey: 'MAGE',
@@ -4439,6 +4495,7 @@ async function main() {
       && Boolean(almostBisRecCard)
       && almostBisRecCard.body.includes('暂无必须更换的提升项')
       && !almostBisRecCard.body.includes('均已达到本档位 BiS')]);
+    collectLuaErrors('almostDoneRt', almostDoneRt);
     almostDoneRt.destroy();
 
     // 4. SmartMatch 首页保留无法量化的套装损失提示 & QuestDB 下 BiS 精选任务链不被覆盖
@@ -4457,6 +4514,7 @@ async function main() {
     bmSmartRt.loadAddon(addonName, bisFiles);
     bmSmartRt.runSlashCommand('/wowf');
     const bmSmartCard = summarizeCards(bmSmartRt.getSnapshot()).find((c) => c.title.includes('BiS 配装与下一步推荐'));
+    collectLuaErrors('bmSmartRt', bmSmartRt);
     bmSmartRt.destroy();
 
     const curatedRt = new WoWSimulatorRuntime({ level: 60, classKey: 'MAGE', raceKey: '人类', faction: 'Alliance' });
@@ -4489,12 +4547,20 @@ async function main() {
       && curatedHeadCard.body.includes('精选第一步')
       && curatedHeadCard.body.includes('精选第二步')
       && !curatedHeadCard.body.includes('错误派生链')]);
+    collectLuaErrors('curatedRt', curatedRt);
     curatedRt.destroy();
+
+    // 这三个运行时（almostDone / bmSmart / curated）的 Lua 错误不进主预览的 finalSnap，
+    // 必须单独汇总，否则「卡片画出来了、之后再报错」会被漏掉。
+    bisChecks.push(['BiS 各运行时无 Lua 错误', bisRuntimeErrors.length === 0]);
 
     const bisFailed = bisChecks.filter(([, ok]) => !ok);
     if (bisFailed.length > 0) {
       assertionFailed = true;
       console.error(`[Assert Failed] BiS 配装指导回归 failed=${bisFailed.map(([n]) => n).join('|')}`);
+      if (bisRuntimeErrors.length > 0) {
+        console.error(`[Assert Failed] BiS 运行时 Lua 错误（${bisRuntimeErrors.length} 条）：\n  ${bisRuntimeErrors.join('\n  ')}`);
+      }
     } else {
       console.log(`[✓] BiS 配装指导回归通过（${bisChecks.length} 项断言全部通过）。`);
     }

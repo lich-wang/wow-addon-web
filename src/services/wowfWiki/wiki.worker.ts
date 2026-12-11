@@ -173,8 +173,9 @@ function render(id: number, character: WikiCharacter, slash: string) {
   const bandArg = JSON.stringify(character.bisBand || 'auto');
   const viewArg = JSON.stringify(character.bisView || 'recommend');
   const srcArg = JSON.stringify(character.bisSourceFilter || 'all');
+  const profArg = JSON.stringify(character.bisProfMode || 'auto');
   runtime.execLua(
-    `if WoWF_BisGuide and WoWF_BisGuide._ApplyWebOverrides then WoWF_BisGuide._ApplyWebOverrides({ specIndex = ${specArg}, bisBand = ${bandArg}, bisView = ${viewArg}, bisSourceFilter = ${srcArg} }) end`,
+    `if WoWF_BisGuide and WoWF_BisGuide._ApplyWebOverrides then WoWF_BisGuide._ApplyWebOverrides({ specIndex = ${specArg}, bisBand = ${bandArg}, bisView = ${viewArg}, bisSourceFilter = ${srcArg}, bisProfMode = ${profArg} }) end`,
     'apply-web-overrides.lua'
   );
   runtime.runSlashCommand(slash);

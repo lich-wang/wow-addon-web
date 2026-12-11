@@ -16,6 +16,8 @@ const WOWF_REPUTATION_FILE = path.join(WOWF_LOCALES_DIR, 'wowf-reputation-data.j
 const WOWF_BIS_FILE = path.join(WOWF_LOCALES_DIR, 'wowf-bis-data.json');
 const WOWF_SELF_FILE = fileURLToPath(import.meta.url);
 const WIKI_BUILDER_FILE = path.resolve(WOWF_LOCALES_DIR, '../build-wiki-assets.mjs');
+/** 上游 QuestieDB 缓存位置（仅用于读取任务前置；文件可能不存在） */
+const QUESTIE_DB_CACHE_PATH = path.resolve(WOWF_LOCALES_DIR, '../../.cache/upstream-addons/questie-db-forever.zip');
 
 function readWoWFLuaFile(filename) {
   return fs.readFileSync(path.join(WOWF_ADDON_DIR, filename), 'utf8').replace(/\r\n|\r/g, '\n');
@@ -2137,6 +2139,10 @@ function decodeCborValue(buf, state = { offset: 0 }) {
 /**
  * 从本地缓存的 questie-db-forever.zip 读取无限服官方 QuestieDB 的任务前置关系 (preQuestSingle / preQuestGroup)
  * 用于补全任务链前置
+ *
+ * 读取时顺手把「实际使用的那份缓冲」的摘要记到 dbMap._sourceDigest 上（无缓存时为 'none'），
+ * 让网页百科的输入摘要能反映 QuestieDB 的真实内容——否则先无缓存生成、再补一份能补全任务的
+ * 缓存后，普通构建仍会误判输入未变而复用旧的 data.lua。
  */
 async function loadQuestiePrereqs(cacheDir, zipFilename = 'questie-db-forever.zip', zipBuffer = null) {
   const dbMap = new Map();
@@ -2145,9 +2151,13 @@ async function loadQuestiePrereqs(cacheDir, zipFilename = 'questie-db-forever.zi
     let buf = zipBuffer;
     if (!buf) {
       const zipPath = path.join(cacheDir, zipFilename);
-      if (!fs.existsSync(zipPath)) return dbMap;
+      if (!fs.existsSync(zipPath)) {
+        dbMap._sourceDigest = 'none';
+        return dbMap;
+      }
       buf = fs.readFileSync(zipPath);
     }
+    dbMap._sourceDigest = crypto.createHash('sha256').update(buf).digest('hex');
     const zip = await JSZip.loadAsync(buf);
     const tocFile = zip.file('QuestieDB/QuestieDB_Forever.toc') || zip.file('QuestieDB/QuestieDB_Camelot.toc');
     if (!tocFile) return dbMap;
@@ -3112,13 +3122,30 @@ export function computeWikiInputDigest(overrides = {}) {
     ['wowf.js', overrides.wowfJsBuf ?? fs.readFileSync(WOWF_SELF_FILE)],
     ['build-wiki-assets.mjs', overrides.builderBuf ?? (fs.existsSync(WIKI_BUILDER_FILE) ? fs.readFileSync(WIKI_BUILDER_FILE) : Buffer.alloc(0))],
   ];
+  // QuestieDB 内容参与任务链补全，必须进摘要。调用方应传入「实际被使用的那份缓冲」的摘要；
+  // 没传时才退回读磁盘缓存，这样单独的 npm run build 也能感知缓存变化。
+  const questieDigest = overrides.questieDigest ?? hashFileDigest(QUESTIE_DB_CACHE_PATH);
   for (const [label, buf] of entries) {
     hash.update(label);
     hash.update('\0');
     hash.update(buf);
     hash.update('\0');
   }
+  hash.update('questie-db-forever.zip');
+  hash.update('\0');
+  hash.update(questieDigest);
+  hash.update('\0');
   return hash.digest('hex');
+}
+
+/** 文件不存在时返回 'none'，与「无缓存」这一状态显式区分 */
+function hashFileDigest(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) return 'none';
+    return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+  } catch {
+    return 'none';
+  }
 }
 
 /**
@@ -3275,6 +3302,11 @@ export async function buildWoWFDataset(cacheDir, _getHeaders, questieSource = nu
   let livePrereqs = useSnapshotOnly
     ? null
     : await loadQuestiePrereqs(cacheDir, 'questie-db-forever.zip', questieDbBuf);
+  // 记录实际送给 loadQuestiePrereqs 的那份缓冲的摘要：打包路径传进来的是内存 Buffer，
+  // 此时绝不能改用磁盘上的另一份文件来算摘要，否则产物与摘要会脱节。
+  const questieDigest = useSnapshotOnly
+    ? 'snapshot-only'
+    : (livePrereqs && livePrereqs._sourceDigest) || 'none';
   // 缓存可能残缺（缺前置任务分片/解析出错）：此时宁可不补全，也不要让半截数据覆盖快照里的 preId
   if (livePrereqs && (livePrereqs.size === 0 || (livePrereqs._parseErrors || 0) > 0)) {
     console.warn('[WoWF] QuestieDB 数据不可用或不完整，跳过任务补全并使用仓库快照的区域索引。');
@@ -3310,7 +3342,7 @@ export async function buildWoWFDataset(cacheDir, _getHeaders, questieSource = nu
     news,
   };
   Object.defineProperty(dataset, '_sourceBuffers', {
-    value: { snapshotBuf, repBuf, bisBuf },
+    value: { snapshotBuf, repBuf, bisBuf, questieDigest },
     enumerable: false,
   });
   if (useSnapshotOnly && prevalidatedSnapshot) {
@@ -3491,6 +3523,7 @@ export async function buildWoFWikiAssets(publicDir, cacheDir) {
     snapshotBuf: sourceBuffers.snapshotBuf,
     repBuf: sourceBuffers.repBuf,
     bisBuf: sourceBuffers.bisBuf,
+    questieDigest: sourceBuffers.questieDigest,
     coreLua,
     craftLua,
     bisLua,
@@ -3567,6 +3600,7 @@ export async function buildWoWFAddon(outputDir, cacheDir, _getHeaders, questieDb
       snapshotBuf: sourceBuffers.snapshotBuf,
       repBuf: sourceBuffers.repBuf,
       bisBuf: sourceBuffers.bisBuf,
+      questieDigest: sourceBuffers.questieDigest,
       coreLua: coreLuaContent,
       craftLua: craftLuaContent,
       bisLua: bisLuaContent,
