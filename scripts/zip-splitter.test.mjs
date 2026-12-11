@@ -282,17 +282,87 @@ test('planZipBatches 在 maxBatchBytes 高于 maxSingleBatchBytes 时按较小�
   );
 });
 
-test('planZipBatches 在多个 .toc 总和超过单批上限时直接抛错拒绝拆分，避免跨批提前写入部分版本号', async () => {
+test('planZipBatches 在多个 .toc 总和超过单批上限时拆成多个尾部批次，不再中止安装', async () => {
   const zip = new JSZip();
   zip.file('MultiToc/a.bin', makeBytes(1000, 1), { compression: 'STORE' });
   zip.file('MultiToc/A.toc', '## Version: 1.0\n' + 'A'.repeat(3000));
   zip.file('MultiToc/B.toc', '## Version: 1.0\n' + 'B'.repeat(3000));
   const fullZip = await zip.generateAsync({ type: 'uint8array', compression: 'STORE' });
 
-  assert.throws(
-    () => planZipBatches(fullZip, 4500, 10000),
-    /无法放入同一末批/
+  // 回归 #0：Questie 真实包中 QuestieDB_Forever.toc / QuestieDB_Camelot.toc 各约 7.7 MiB，
+  // 合计远超旧版 JSON IPC 的 4 MiB，此前会抛「无法放入同一末批」直接中止更新。
+  const plan = planZipBatches(fullZip, 4500, 10000);
+  assert.ok(plan, '多 .toc 超单批上限时必须能给出可安装的拆批计划');
+  assert.ok(plan.batches.length >= 3, '应把超限的 .toc 继续拆成多个批次');
+  for (const batch of plan.batches) {
+    assert.ok(
+      batch.estimatedBytes <= 4500,
+      `批次 ${batch.estimatedBytes} B 不应超过单批上限 4500 B`
+    );
+  }
+
+  // 普通文件必须全部先于任何 .toc 写入
+  const names = plan.batches.flatMap((b) => b.entries.map((e) => e.fileName));
+  const firstTocBatchIndex = plan.batches.findIndex((b) =>
+    b.entries.some((e) => e.fileName.endsWith('.toc'))
   );
+  assert.ok(firstTocBatchIndex > 0, '普通文件批次必须先于 .toc 批次');
+  for (let i = 0; i < firstTocBatchIndex; i++) {
+    assert.ok(
+      plan.batches[i].entries.every((e) => !e.fileName.endsWith('.toc')),
+      `第 ${i + 1} 批不应包含 .toc`
+    );
+  }
+
+  // 主 TOC（MultiToc/... 没有同名主 TOC，这里断言最后一个 .toc 批次覆盖全部 TOC 且无遗漏）
+  const tocNames = names.filter((n) => n.endsWith('.toc')).sort();
+  assert.deepEqual(tocNames, ['MultiToc/A.toc', 'MultiToc/B.toc']);
+
+  // 拆出来的每个子包都必须是合法 ZIP 且能还原出原始内容
+  const restored = new Map();
+  for (const batch of plan.batches) {
+    const bytes = buildZipBatch(fullZip, batch);
+    assert.ok(bytes.byteLength <= 4500);
+    const parsed = await JSZip.loadAsync(bytes, { checkCRC32: true });
+    for (const [name, entry] of Object.entries(parsed.files)) {
+      if (entry.dir) continue;
+      restored.set(name, Buffer.from(await entry.async('uint8array')));
+    }
+  }
+  assert.equal(restored.size, 3);
+  assert.ok(restored.get('MultiToc/A.toc').toString().startsWith('## Version: 1.0\n'));
+  assert.ok(restored.get('MultiToc/B.toc').toString().startsWith('## Version: 1.0\n'));
+});
+
+test('planZipBatches 把插件主 TOC（Addon/Addon.toc）排在 .toc 组最末尾，嵌套库 TOC 不抢先', async () => {
+  const zip = new JSZip();
+  zip.file('Addon/Core.lua', 'print(1)\n', { compression: 'STORE' });
+  zip.file('Addon/Libs/LibStub/LibStub.toc', '## Version: 1.0\n' + 'L'.repeat(200));
+  zip.file('Addon/Addon_Forever.toc', '## Version: 2.0\n' + 'F'.repeat(3000));
+  zip.file('Addon/Addon_Camelot.toc', '## Version: 2.0\n' + 'C'.repeat(3000));
+  zip.file('Addon/Addon.toc', '## Version: v2.0\n' + 'M'.repeat(100));
+  const fullZip = await zip.generateAsync({ type: 'uint8array', compression: 'STORE' });
+
+  const plan = planZipBatches(fullZip, 3500, 10000);
+  assert.ok(plan);
+  assert.ok(plan.batches.length >= 2);
+
+  const flat = plan.batches.flatMap((b) => b.entries.map((e) => e.fileName));
+  // 主 TOC 必须是整包最后一个条目：中途失败时本地版本号仍停在旧值
+  assert.equal(flat[flat.length - 1], 'Addon/Addon.toc');
+  // 嵌套库里的同名 TOC 不能排在主 TOC 之后
+  assert.ok(flat.indexOf('Addon/Libs/LibStub/LibStub.toc') < flat.indexOf('Addon/Addon.toc'));
+
+  const restored = new Map();
+  for (const batch of plan.batches) {
+    const bytes = buildZipBatch(fullZip, batch);
+    const parsed = await JSZip.loadAsync(bytes, { checkCRC32: true });
+    for (const [name, entry] of Object.entries(parsed.files)) {
+      if (entry.dir) continue;
+      restored.set(name, Buffer.from(await entry.async('uint8array')));
+    }
+  }
+  assert.equal(restored.size, 5);
 });
 
 test('planZipBatches 在后续条目存在加密标志位时直接抛错拒绝拆分', async () => {

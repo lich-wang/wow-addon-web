@@ -290,6 +290,30 @@ function canonicalEntryPathKey(normalizedPath: string): string {
     .join('/');
 }
 
+/**
+ * 判断是否为插件主 TOC（`Addon/Addon.toc`），即承载 `## Version` 的那一份。
+ *
+ * 主 TOC 是版本号的唯一来源，必须排在整包最末尾写入：分批安装中途失败时，
+ * 本地扫描到的版本号仍停留在旧版本，不会出现「新版本号 + 半套旧文件」。
+ * 根目录下的 `Addon.toc` 也视为主 TOC。
+ */
+function isMainTocEntryPath(fileName: string): boolean {
+  const normalized = normalizeSafeZipEntryPath(fileName);
+  if (!normalized) return false;
+  const segments = canonicalEntryPathKey(normalized).split('/');
+  const base = segments[segments.length - 1];
+  if (!base.toLowerCase().endsWith('.toc')) return false;
+  const stem = base.slice(0, -'.toc'.length);
+  if (segments.length < 2) return true;
+  return stem === segments[segments.length - 2];
+}
+
+function zipEntryPathDepth(fileName: string): number {
+  const normalized = normalizeSafeZipEntryPath(fileName);
+  if (!normalized) return 0;
+  return normalized.split('/').length;
+}
+
 export interface ZipEntrySlice {
   fileName: string;
   isToc: boolean;
@@ -334,8 +358,12 @@ function findEocdOffset(zipBytes: Uint8Array, view: DataView): number {
 /**
  * 解析标准 PKZIP 并规划按批拆分的方案。
  *
- * - 所有 `*.toc` 文件统一放到最后一批（若放不下则单独追加在末尾），确保只有全部数据文件
+ * - 所有 `*.toc` 文件统一安排在所有普通文件之后（尾部连续批次），确保只有全部数据文件
  *   成功解压写入后才更新本地版本号，避免中途中断留下「新版本号 + 半套旧文件」。
+ * - 尾部 `.toc` 组本身超过单批上限时（例如 Questie 的 QuestieDB_Forever.toc 与
+ *   QuestieDB_Camelot.toc 各占 7.7 MiB，合计 15.4 MiB，远超旧版 JSON IPC 的 4 MiB），
+ *   按条目顺序继续切成多个尾部批次，而不是直接中止安装；同类目录的主 TOC
+ *   （`Addon/Addon.toc`）排在 `.toc` 组的最末尾，是整包最后一个写入的文件。
  * - 若提供了 `maxSingleBatchBytes`（如目标助手单请求硬上限 200 MiB / 256 MiB），
  *   当单个条目加上 EOCD 已超过该硬上限时在上传任何批次前直接抛错，避免前序批次写入后才失败。
  * - 多分卷、ZIP64、空包或结构异常时返回 `null`，由调用方安全回退单包上传。
@@ -643,31 +671,36 @@ export function planZipBatches(
 
   appendEntries(regularEntries, false);
   if (tocEntries.length > 0) {
-    const tocTotalBytes = tocEntries.reduce((sum, entry) => sum + getEntryBatchBytes(entry), 0);
-    const tocBatchBytes = EOCD_MIN_SIZE + tocTotalBytes;
-    if (tocEntries.length > MAX_BATCH_ENTRIES) {
-      throw new Error(
-        `*.toc 文件数量（${tocEntries.length}）超过单批条目上限，无法放入同一末批，已中止安装。`
-      );
+    // 主 TOC（`Addon/Addon.toc`，承载 `## Version`）排在 `.toc` 组最末尾：这样即使 `.toc`
+    // 组本身需要拆成多个尾部批次，插件版本号仍是整包最后一个写入的文件。嵌套库里的同名
+    // 主 TOC（如 `Addon/Libs/LibStub/LibStub.toc`）按路径深度倒序，让最外层插件 TOC 收尾。
+    const mainTocEntries: ZipEntrySlice[] = [];
+    const secondaryTocEntries: ZipEntrySlice[] = [];
+    for (const entry of tocEntries) {
+      if (isMainTocEntryPath(entry.fileName)) {
+        mainTocEntries.push(entry);
+      } else {
+        secondaryTocEntries.push(entry);
+      }
     }
-    if (tocEntries.length > 1 && tocBatchBytes > effectiveMaxBatchBytes) {
-      const tocMb = (tocBatchBytes / (1024 * 1024)).toFixed(1);
-      const limitMb = (effectiveMaxBatchBytes / (1024 * 1024)).toFixed(1);
-      throw new Error(
-        `所有 .toc 文件总计约 ${tocMb} MB，超过单批上限（${limitMb} MB），无法放入同一末批，已中止安装。`
-      );
-    }
+    mainTocEntries.sort(
+      (a, b) => zipEntryPathDepth(b.fileName) - zipEntryPathDepth(a.fileName)
+    );
+    const orderedTocEntries = [...secondaryTocEntries, ...mainTocEntries];
+
+    const tocTotalBytes = orderedTocEntries.reduce(
+      (sum, entry) => sum + getEntryBatchBytes(entry),
+      0
+    );
     const lastBatch = batches[batches.length - 1];
     const canShareLastBatch =
       lastBatch !== undefined &&
       lastBatch.estimatedBytes + tocTotalBytes <= effectiveMaxBatchBytes &&
-      lastBatch.entries.length + tocEntries.length <= MAX_BATCH_ENTRIES;
-    if (canShareLastBatch) {
-      lastBatch.entries.push(...tocEntries);
-      lastBatch.estimatedBytes += tocTotalBytes;
-    } else {
-      batches.push({ entries: tocEntries, estimatedBytes: tocBatchBytes });
-    }
+      lastBatch.entries.length + orderedTocEntries.length <= MAX_BATCH_ENTRIES;
+    // `.toc` 组合超单批上限时不再中止安装：普通批次全部发完后，继续切成若干尾部批次。
+    // 例如 Questie 的 QuestieDB_Forever.toc + QuestieDB_Camelot.toc 共 15.4 MiB，
+    // 远超旧版 JSON IPC 的 4 MiB，此前会直接抛「无法放入同一末批」而更新失败。
+    appendEntries(orderedTocEntries, canShareLastBatch);
   }
 
   if (batches.length === 0) return null;

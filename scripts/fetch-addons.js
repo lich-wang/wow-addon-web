@@ -12,6 +12,7 @@ import { buildChunkManifest, chunkBuffer } from './openmap-chunks.js';
 import { patchForeverMouseTooltip } from './locales/tooltip.js';
 import { patchFogger } from './locales/fogger.js';
 import { patchLayerAnarchy } from './locales/layerAnarchy.js';
+import { patchForeverChatGuard } from './locales/foreverChatGuard.js';
 import {
   applyTextPatches,
   btDisplayPatches,
@@ -73,11 +74,64 @@ const UPSTREAM_CACHE_DIR = path.resolve('.cache/upstream-addons');
 const FOREVER_GAME_VERSION_TYPE_ID = 88568;
 
 /**
+ * 将上游原始包写入本地缓存，连带记录来源地址与可选 Release 标签
+ * @param {string} cacheName - 缓存文件名（如 bagnon.zip）
+ * @param {Buffer} buf - 原始压缩包数据
+ * @param {string} [sourceUrl] - 来源地址
+ * @param {string} [releaseTag] - Release 标签
+ */
+function writeUpstreamCache(cacheName, buf, sourceUrl, releaseTag) {
+  const safeName = cacheName ? path.basename(cacheName) : null;
+  if (!safeName) return;
+  const cachePath = path.join(UPSTREAM_CACHE_DIR, safeName);
+  const tagPath = `${cachePath}.tag`;
+  const sourcePath = `${cachePath}.source`;
+  const suffix = `.tmp-${process.pid}-${Date.now()}`;
+  const cacheTmp = `${cachePath}${suffix}`;
+  const tagTmp = `${tagPath}${suffix}`;
+  const sourceTmp = `${sourcePath}${suffix}`;
+  try {
+    fs.mkdirSync(UPSTREAM_CACHE_DIR, { recursive: true });
+    // 先将新缓存及配套元数据写入临时文件，全部落盘后再替换旧文件，避免写入中途失败截断原缓存
+    fs.writeFileSync(cacheTmp, buf);
+    if (sourceUrl) {
+      fs.writeFileSync(sourceTmp, sourceUrl, 'utf-8');
+    }
+    if (releaseTag) {
+      fs.writeFileSync(tagTmp, releaseTag, 'utf-8');
+    }
+    fs.renameSync(cacheTmp, cachePath);
+    if (sourceUrl) {
+      fs.renameSync(sourceTmp, sourcePath);
+    } else {
+      fs.rmSync(sourcePath, { force: true });
+    }
+    if (releaseTag) {
+      fs.renameSync(tagTmp, tagPath);
+    } else {
+      fs.rmSync(tagPath, { force: true });
+    }
+  } catch (cacheErr) {
+    console.warn(`[Warn] Failed to update upstream cache ${cachePath}: ${cacheErr.message}`);
+  } finally {
+    // 清理只是尽力而为：缓存目录若被同名普通文件占位，路径解析会抛 ENOTDIR（force: true 不会吞掉该错误），
+    // 不能让清理失败把已经成功下载的内容一起丢掉。
+    for (const tmpPath of [cacheTmp, sourceTmp, tagTmp]) {
+      try {
+        fs.rmSync(tmpPath, { force: true });
+      } catch (cleanupErr) {
+        console.warn(`[Warn] Failed to clean up temp cache file ${tmpPath}: ${cleanupErr.message}`);
+      }
+    }
+  }
+}
+
+/**
  * 安全下载远程二进制 Buffer，成功时缓存原始上游包（及可选的 Release 标签），失败时回退到原始上游包缓存
  * @param {string} url - 远程文件下载地址
  * @param {string} [cacheName] - 原始上游包缓存文件名（如 bagnon.zip），不传则不缓存/不回退
  * @param {string} [releaseTag] - 与本次下载对应的 Release 标签，成功时随缓存一并保存，回退时挂在返回 Buffer 的 releaseTag 属性上
- * @returns {Promise<Buffer & { releaseTag?: string }>} 下载完成或读取回退的二进制数据
+ * @returns {Promise<Buffer & { releaseTag?: string, sourceUrl?: string }>} 下载完成或读取回退的二进制数据
  */
 async function downloadBuffer(url, cacheName, releaseTag, signal) {
   const SafeName = cacheName ? path.basename(cacheName) : null;
@@ -86,6 +140,7 @@ async function downloadBuffer(url, cacheName, releaseTag, signal) {
   const sourcePath = cachePath ? `${cachePath}.source` : null;
   let buf;
   try {
+    if (!url) throw new Error('没有可用的下载地址');
     console.log(`Downloading: ${url}...`);
     const res = await fetch(url, { headers: getHeadersForUrl(url), ...(signal ? { signal } : {}) });
     if (!res.ok) {
@@ -107,22 +162,7 @@ async function downloadBuffer(url, cacheName, releaseTag, signal) {
     throw e;
   }
 
-  if (cachePath) {
-    try {
-      fs.mkdirSync(UPSTREAM_CACHE_DIR, { recursive: true });
-      if (sourcePath && fs.existsSync(sourcePath)) fs.unlinkSync(sourcePath);
-      if (tagPath && fs.existsSync(tagPath)) fs.unlinkSync(tagPath);
-      fs.writeFileSync(cachePath, buf);
-      if (sourcePath) {
-        fs.writeFileSync(sourcePath, url, 'utf-8');
-      }
-      if (tagPath && releaseTag) {
-        fs.writeFileSync(tagPath, releaseTag, 'utf-8');
-      }
-    } catch (cacheErr) {
-      console.warn(`[Warn] Failed to update upstream cache ${cachePath}: ${cacheErr.message}`);
-    }
-  }
+  writeUpstreamCache(cacheName, buf, url, releaseTag);
   if (releaseTag) buf.releaseTag = releaseTag;
   buf.sourceUrl = url;
   return buf;
@@ -294,19 +334,24 @@ async function processSBF() {
 // 2. Blackthornes Tradeskills (BT)
 // ---------------------------------------------------------------------------
 async function processBlackthornes() {
-  let url = 'https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.21.0/Blackthornes_TS-v1.21.0-forever.zip';
-  let tag = 'v1.21.0';
+  // 没有任何写死的回退地址：GitHub 查询失败时，宁可沿用上一次的原始上游缓存
+  // （downloadBuffer 的 cache fallback，保留它真实的版本），也不要偷偷回退到某个
+  // 老版本——那样一次网络抖动就会把很久以前的包发布上线。
   const latest = await getLatestGitHubRelease('Blackthornes/Blackthornes_Tradeskills', name => name.endsWith('-forever.zip'));
-  if (latest?.url) {
-    url = latest.url;
-    tag = latest.tag;
+  if (!latest?.url) {
+    console.warn('[Warn] Blackthornes: 查不到最新 Release，改用上一次缓存的原始上游包（见下方 Cache Fallback）');
   }
+  let url = latest?.url;
+  let tag = latest?.tag;
 
   const outPath = path.join(OUTPUT_DIR, 'blackthornes-tradeskills.zip');
   const buf = await downloadBuffer(url, 'blackthornes-tradeskills.zip');
   const zip = await JSZip.loadAsync(buf);
 
-  console.log(`Injecting clean 100% complete zhCN for Blackthornes Tradeskills ${tag}...`);
+  // 版本号一律以真正打出来的这个包的 TOC 为准：查询失败走了缓存回退时，
+  // Release 标签和包本身可能对不上，TOC 里的才是真的。
+  const bundledVersion = (await readTocVersion(zip, 'Blackthornes_TS/Blackthornes_TS.toc')) || tag || 'unknown';
+  console.log(`Injecting clean 100% complete zhCN for Blackthornes Tradeskills ${bundledVersion}...`);
 
   // Targeted fixes dictionary (ensuring PR changes are always applied even if upstream has new version)
   const BT_TARGETED_FIXES = {
@@ -502,7 +547,9 @@ async function processBlackthornes() {
 
   const outBuf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 9 } });
   fs.writeFileSync(outPath, outBuf);
-  recordBundledVersion('blackthornes-tradeskills', await readTocVersion(zip, 'Blackthornes_TS/Blackthornes_TS.toc') || tag, url);
+  // 来源以真正取到数据的那次下载/缓存回退为准：Release 查询成功但 ZIP 下载失败时，
+  // downloadBuffer 返回的是旧缓存，它的 sourceUrl 才是包里内容的真实来源。
+  recordBundledVersion('blackthornes-tradeskills', bundledVersion, buf.sourceUrl || url || '');
   console.log(`[✓] blackthornes-tradeskills.zip generated (${(outBuf.length / (1024 * 1024)).toFixed(2)} MB)`);
 }
 
@@ -1123,7 +1170,88 @@ async function processLayerAnarchy() {
 }
 
 // ---------------------------------------------------------------------------
-// 13. 巫妖王的无限百科 (Offline In-Game Guide for WoW Forever)
+// 13. Forever ChatGuard (Public Chat Spam & Noise Filter for WoW Forever)
+// ---------------------------------------------------------------------------
+async function processForeverChatGuard() {
+  const cacheName = 'forever-chatguard.zip';
+  const fallbackUrl = 'https://github.com/DoctorB/forever-chatguard/releases/download/v1.2.1/ForeverChatGuard-v1.2.1.zip';
+  const latestGithub = await getLatestGitHubRelease(
+    'DoctorB/forever-chatguard',
+    name => /^ForeverChatGuard-.*\.zip$/i.test(name)
+  );
+
+  // 先下载并验证 ZIP 与必要文件（patchForeverChatGuard 会校验 .toc 与 enUS.lua），
+  // 全部通过后再写入上游缓存，避免 HTTP 200 错误页或残包污染有效缓存。
+  async function tryLoadCandidate(candidateUrl) {
+    const rawBuf = await downloadBuffer(candidateUrl);
+    const parsedZip = await JSZip.loadAsync(rawBuf, { checkCRC32: true });
+    console.log('Injecting full zhCN localization for Forever ChatGuard...');
+    await patchForeverChatGuard(parsedZip);
+    writeUpstreamCache(cacheName, rawBuf, candidateUrl);
+    return { zip: parsedZip, sourceUrl: candidateUrl };
+  }
+
+  let loaded = null;
+  let lastError = null;
+  const triedUrls = new Set();
+
+  const tryUrl = async (label, candidateUrl) => {
+    if (!candidateUrl || triedUrls.has(candidateUrl)) return;
+    triedUrls.add(candidateUrl);
+    try {
+      loaded = await tryLoadCandidate(candidateUrl);
+    } catch (err) {
+      lastError = err;
+      console.warn(`[Warn] Forever ChatGuard ${label} failed (${err.message}), trying next source...`);
+    }
+  };
+
+  if (latestGithub?.url) {
+    await tryUrl('GitHub release', latestGithub.url);
+  }
+
+  if (!loaded) {
+    const latestCf = await getLatestCurseForgeFile(
+      1744553,
+      (name, file) =>
+        /^ForeverChatGuard-.*\.zip$/i.test(name) &&
+        (!Array.isArray(file?.gameVersionTypeIds) || file.gameVersionTypeIds.includes(FOREVER_GAME_VERSION_TYPE_ID))
+    );
+    if (latestCf?.url) {
+      await tryUrl('CurseForge release', latestCf.url);
+    }
+  }
+
+  if (!loaded) {
+    await tryUrl('fallback release', fallbackUrl);
+  }
+
+  if (!loaded) {
+    const cachePath = path.join(UPSTREAM_CACHE_DIR, cacheName);
+    const cacheSourcePath = `${cachePath}.source`;
+    if (!fs.existsSync(cachePath)) {
+      throw lastError || new Error('Forever ChatGuard download failed and no upstream cache is available');
+    }
+    console.log(`[Cache Fallback] All remote sources failed, using cached upstream: ${cachePath}`);
+    const cachedBuf = fs.readFileSync(cachePath);
+    const cachedZip = await JSZip.loadAsync(cachedBuf);
+    console.log('Injecting full zhCN localization for Forever ChatGuard...');
+    await patchForeverChatGuard(cachedZip);
+    const cachedSource = fs.existsSync(cacheSourcePath)
+      ? fs.readFileSync(cacheSourcePath, 'utf-8').trim() || 'cache://unknown'
+      : 'cache://unknown';
+    loaded = { zip: cachedZip, sourceUrl: cachedSource };
+  }
+
+  const outPath = path.join(OUTPUT_DIR, 'forever-chatguard.zip');
+  const outBuf = await loaded.zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 9 } });
+  fs.writeFileSync(outPath, outBuf);
+  recordBundledVersion('forever-chatguard', await readTocVersion(loaded.zip, 'ForeverChatGuard/ForeverChatGuard.toc'), loaded.sourceUrl);
+  console.log(`[✓] forever-chatguard.zip generated (${(outBuf.length / (1024 * 1024)).toFixed(2)} MB)`);
+}
+
+// ---------------------------------------------------------------------------
+// 14. 巫妖王的无限百科 (Offline In-Game Guide for WoW Forever)
 // ---------------------------------------------------------------------------
 async function processWoWF(questieDbBuf = null) {
   const { zip, source } = await buildWoWFAddon(OUTPUT_DIR, UPSTREAM_CACHE_DIR, getHeadersForUrl, questieDbBuf);
@@ -1276,6 +1404,13 @@ async function main() {
     console.log(describeHosting(verifyAddonHosting({ ids: ['layer-anarchy'], addonsDir: OUTPUT_DIR })));
     return;
   }
+  if (onlyArg === 'forever-chatguard' || onlyArg === 'foreverchatguard' || onlyArg === 'chatguard') {
+    await processForeverChatGuard();
+    await finalizeBundledTocs(['forever-chatguard.zip']);
+    writeBundledVersions();
+    console.log(describeHosting(verifyAddonHosting({ ids: ['forever-chatguard'], addonsDir: OUTPUT_DIR })));
+    return;
+  }
 
   console.log('=== Fetching & Bundling Curated Addons for wow.lich.tech ===');
   await ensureClientBinaries();
@@ -1291,12 +1426,13 @@ async function main() {
   await processSpellActivationOverlay();
   await processFogger();
   await processLayerAnarchy();
+  await processForeverChatGuard();
   await processWoWF(questieDbBuf);
   await finalizeBundledTocs();
   writeBundledVersions();
   // 硬约束：每个插件的安装包都必须能在 public/ 下找到，绝不允许线上回退到外部下载源
   console.log(describeHosting(verifyAddonHosting({ ids: Object.keys(bundledVersions), addonsDir: OUTPUT_DIR })));
-  console.log('=== All 13 Addons successfully bundled & localized into public/addons/ ===');
+  console.log('=== All 14 Addons successfully bundled & localized into public/addons/ ===');
 }
 
 main().catch(err => {

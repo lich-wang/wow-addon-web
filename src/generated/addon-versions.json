@@ -1,19 +1,23 @@
 {
   "bagnon": {
-    "version": "v12.1.16",
-    "source": "https://edge.forgecdn.net/files/10022/794/Bagnon-12.1.16.zip"
+    "version": "v12.1.17",
+    "source": "https://edge.forgecdn.net/files/10194/600/Bagnon-12.1.17.zip"
   },
   "blackthornes-tradeskills": {
-    "version": "v1.66.5",
-    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.66.5/Blackthornes_TS-v1.66.5-forever.zip"
+    "version": "v1.73.0",
+    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.73.0/Blackthornes_TS-v1.73.0-forever.zip"
   },
   "dungeonsforever": {
-    "version": "v2.2.35",
-    "source": "https://edge.forgecdn.net/files/10120/485/DungeonsForever2.2.35.zip"
+    "version": "v2.2.48",
+    "source": "https://edge.forgecdn.net/files/10195/50/DungeonsForever2.2.48.zip"
   },
   "fogger": {
     "version": "v3.3.1",
     "source": "https://edge.forgecdn.net/files/9870/861/Fogger-3.3.1.zip"
+  },
+  "forever-chatguard": {
+    "version": "v1.2.1",
+    "source": "https://github.com/DoctorB/forever-chatguard/releases/download/v1.2.1/ForeverChatGuard-v1.2.1.zip"
   },
   "forever-mouse-tooltip": {
     "version": "v0.2.0",
@@ -24,8 +28,8 @@
     "source": "https://github.com/parnic/ice-hud/releases/download/v1.17.34/IceHUD-v1.17.34.zip"
   },
   "layer-anarchy": {
-    "version": "v0.2.6",
-    "source": "https://github.com/srhinos/LayerAnarchy/releases/download/v0.2.6/LayerAnarchy-v0.2.6-forever.zip"
+    "version": "v0.2.7",
+    "source": "https://github.com/srhinos/LayerAnarchy/releases/download/v0.2.7/LayerAnarchy-v0.2.7-forever.zip"
   },
   "lueur": {
     "version": "v2.2.1",
@@ -36,16 +40,16 @@
     "source": "/addons/openmap/parts.json"
   },
   "questie-forever": {
-    "version": "v12.18.0 + DB v1.1.11",
-    "source": "https://edge.forgecdn.net/files/9980/54/Questie-v12.18.0.zip + https://github.com/Questie/QuestieDB/releases/download/v1.1.11/QuestieDB-1.1.11-Forever.zip"
+    "version": "v12.19.1 + DB v1.1.13",
+    "source": "https://edge.forgecdn.net/files/10189/522/Questie-v12.19.1.zip + https://github.com/Questie/QuestieDB/releases/download/v1.1.13/QuestieDB-1.1.13-Forever.zip"
   },
   "sbf": {
     "version": "2026.12.01.1",
     "source": "https://github.com/Goblin-Engineering-Company/SBF/releases/download/2026.12.01.1/SBF-2026.12.01.1.zip"
   },
   "spellactivationoverlay": {
-    "version": "v3.1.3",
-    "source": "https://github.com/ennvina/spellactivationoverlay/releases/download/v3.1.3/SpellActivationOverlay-3.1.3-universal.zip"
+    "version": "v3.1.4",
+    "source": "https://github.com/ennvina/spellactivationoverlay/releases/download/v3.1.4/SpellActivationOverlay-3.1.4-universal.zip"
   },
   "wowf": {
     "version": "v1.2.68 + DB v2026.11.20",
