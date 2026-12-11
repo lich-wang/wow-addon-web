@@ -34,6 +34,7 @@
     "test:zip": "node --experimental-strip-types --test scripts/zip-splitter.test.mjs",
     "test:agent": "node --experimental-strip-types --test scripts/agent-install.test.mjs",
     "publish:curseforge": "node scripts/publish-curseforge.js",
+    "verify:live": "node scripts/verify-live-deploy.mjs",
     "sim:wowf": "node scripts/wow-ui-simulator/cli.js --assert",
     "prepare": "git config core.hooksPath .githooks || true"
   },

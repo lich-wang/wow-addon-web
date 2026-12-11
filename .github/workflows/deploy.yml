@@ -69,3 +69,18 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: pages deploy dist --project-name wow-addon-web --branch main --commit-dirty=true
+
+      # 部署后立刻打生产站点验收：期望值来自本次构建刚生成的版本清单与 public/wiki，
+      # 能证明「线上跑的就是这次构建的产物」（ZIP 完整性、OpenMap 分片、wiki 资源、安装包）。
+      - name: Verify Live Deployment (downloads & assets)
+        if: success()
+        run: node scripts/verify-live-deploy.mjs --compare-local --retries 8
+
+      - name: Upload Live Verification Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-deploy-check
+          path: .cache/live-deploy-check.json
+          if-no-files-found: ignore
+          retention-days: 14
