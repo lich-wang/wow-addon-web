@@ -31,6 +31,7 @@
     "test:questiedb": "node --test scripts/questiedb-locales.test.mjs",
     "test:btnames": "node --test scripts/locales/blackthornes-names.test.mjs",
     "test:icehud": "node --test scripts/locales/icehud.test.mjs",
+    "test:live": "node --test scripts/verify-live-deploy.test.mjs",
     "test:chunks": "node --test scripts/openmap-chunks.test.mjs",
     "test:zip": "node --experimental-strip-types --test scripts/zip-splitter.test.mjs",
     "test:agent": "node --experimental-strip-types --test scripts/agent-install.test.mjs",
