@@ -140,6 +140,7 @@ async function downloadBuffer(url, cacheName, releaseTag, signal) {
   const sourcePath = cachePath ? `${cachePath}.source` : null;
   let buf;
   try {
+    if (!url) throw new Error('没有可用的下载地址');
     console.log(`Downloading: ${url}...`);
     const res = await fetch(url, { headers: getHeadersForUrl(url), ...(signal ? { signal } : {}) });
     if (!res.ok) {
@@ -333,19 +334,24 @@ async function processSBF() {
 // 2. Blackthornes Tradeskills (BT)
 // ---------------------------------------------------------------------------
 async function processBlackthornes() {
-  let url = 'https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.21.0/Blackthornes_TS-v1.21.0-forever.zip';
-  let tag = 'v1.21.0';
+  // 没有任何写死的回退地址：GitHub 查询失败时，宁可沿用上一次的原始上游缓存
+  // （downloadBuffer 的 cache fallback，保留它真实的版本），也不要偷偷回退到某个
+  // 老版本——那样一次网络抖动就会把很久以前的包发布上线。
   const latest = await getLatestGitHubRelease('Blackthornes/Blackthornes_Tradeskills', name => name.endsWith('-forever.zip'));
-  if (latest?.url) {
-    url = latest.url;
-    tag = latest.tag;
+  if (!latest?.url) {
+    console.warn('[Warn] Blackthornes: 查不到最新 Release，改用上一次缓存的原始上游包（见下方 Cache Fallback）');
   }
+  let url = latest?.url;
+  let tag = latest?.tag;
 
   const outPath = path.join(OUTPUT_DIR, 'blackthornes-tradeskills.zip');
   const buf = await downloadBuffer(url, 'blackthornes-tradeskills.zip');
   const zip = await JSZip.loadAsync(buf);
 
-  console.log(`Injecting clean 100% complete zhCN for Blackthornes Tradeskills ${tag}...`);
+  // 版本号一律以真正打出来的这个包的 TOC 为准：查询失败走了缓存回退时，
+  // Release 标签和包本身可能对不上，TOC 里的才是真的。
+  const bundledVersion = (await readTocVersion(zip, 'Blackthornes_TS/Blackthornes_TS.toc')) || tag || 'unknown';
+  console.log(`Injecting clean 100% complete zhCN for Blackthornes Tradeskills ${bundledVersion}...`);
 
   // Targeted fixes dictionary (ensuring PR changes are always applied even if upstream has new version)
   const BT_TARGETED_FIXES = {
@@ -541,7 +547,9 @@ async function processBlackthornes() {
 
   const outBuf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 9 } });
   fs.writeFileSync(outPath, outBuf);
-  recordBundledVersion('blackthornes-tradeskills', await readTocVersion(zip, 'Blackthornes_TS/Blackthornes_TS.toc') || tag, url);
+  // 来源以真正取到数据的那次下载/缓存回退为准：Release 查询成功但 ZIP 下载失败时，
+  // downloadBuffer 返回的是旧缓存，它的 sourceUrl 才是包里内容的真实来源。
+  recordBundledVersion('blackthornes-tradeskills', bundledVersion, buf.sourceUrl || url || '');
   console.log(`[✓] blackthornes-tradeskills.zip generated (${(outBuf.length / (1024 * 1024)).toFixed(2)} MB)`);
 }
 

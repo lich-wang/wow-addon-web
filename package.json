@@ -27,6 +27,7 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "test:tocs": "node --test scripts/bundled-tocs.test.mjs",
+    "test:btnames": "node --test scripts/locales/blackthornes-names.test.mjs",
     "test:chunks": "node --test scripts/openmap-chunks.test.mjs",
     "test:zip": "node --experimental-strip-types --test scripts/zip-splitter.test.mjs",
     "test:agent": "node --experimental-strip-types --test scripts/agent-install.test.mjs",
