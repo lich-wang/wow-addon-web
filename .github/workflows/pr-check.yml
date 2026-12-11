@@ -168,6 +168,10 @@ jobs:
       - name: Run QuestieDB locale pruning tests
         run: npm run test:questiedb
 
+      # 保障：Blackthornes 名字补丁的 GetTitle / Place 行为（箭头标题读旧存档）
+      - name: Run Blackthornes zhCN name patch tests
+        run: npm run test:btnames
+
   openmap-chunks:
     name: OpenMap 内容定义分块校验
     runs-on: ubuntu-latest
