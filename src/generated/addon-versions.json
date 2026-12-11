@@ -15,6 +15,10 @@
     "version": "v3.3.1",
     "source": "https://edge.forgecdn.net/files/9870/861/Fogger-3.3.1.zip"
   },
+  "forever-chatguard": {
+    "version": "v1.2.1",
+    "source": "https://github.com/DoctorB/forever-chatguard/releases/download/v1.2.1/ForeverChatGuard-v1.2.1.zip"
+  },
   "forever-mouse-tooltip": {
     "version": "v0.2.0",
     "source": "https://github.com/Ninjaskurk/forever-mouse-tooltip/releases/download/v0.2.0/ForeverMouseTooltip-0.2.0.zip"
