@@ -64,7 +64,7 @@ export const POPULAR_ADDONS: CuratedAddon[] = [
   {
     id: 'icehud',
     name: 'IceHUD (弧形战斗抬头显示)',
-    description: '高度可定制的弧形平视框架（HUD），将角色生命值、法力/能量、施法条与目标状态直观居中展现于视野中央，补全 260+ 条缺失汉化。',
+    description: '⚠️ 安装后它的弧形施法条会默认接管暴雪原生施法条（原生条不再显示）；想两者都保留，请到「组模设定 → CastBar」勾选「显示暴雪默认施法条」后 /reload。高度可定制的弧形平视框架（HUD），把生命值、法力/能量、施法条与目标状态居中展现，补全 260+ 条缺失汉化。',
     author: 'parnic',
     category: 'UI',
     icon: 'Eye',

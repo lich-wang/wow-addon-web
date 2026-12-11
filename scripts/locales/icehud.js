@@ -1,6 +1,77 @@
 /**
  * IceHUD zhCN Localization Completer
  */
+
+/** 转义字符串以便安全嵌入正则 */
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * 把一行 `L["key"] = ...` 替换为指定译文，同时保留该行原有的行尾（上游 zhCN.lua 是 CRLF）。
+ * @param {string} content - zhCN.lua 全文
+ * @param {string} enKey - 英文原文键
+ * @param {string} zhVal - 中文译文
+ * @param {'force'|'missing'} mode - force: 无条件覆盖已存在的赋值行；missing: 只补缺失
+ *   （带 `--[[Translation missing --]]` 注释前缀的行，或值为 `true` 的行）
+ * @returns {{ content: string, replaced: boolean }}
+ */
+function replaceLocaleLine(content, enKey, zhVal, mode = 'force') {
+  const escaped = escapeRegExp(enKey);
+  const value = `[^\\r\\n]*`;
+  const line = `^L\\["${escaped}"\\][ \\t]*=[ \\t]*${value}(\\r?)$`;
+  const patterns =
+    mode === 'force'
+      ? [new RegExp(line, 'gm')]
+      : [
+          // 上游用注释标记缺失：紧跟在注释下一行的那条赋值
+          new RegExp(`^--\\[\\[Translation missing --\\]\\]\\r?\\n${line}`, 'gm'),
+          // 上游直接把值写成 true（AceLocale 视为缺失）
+          new RegExp(`^L\\["${escaped}"\\][ \\t]*=[ \\t]*true(\\r?)$`, 'gm'),
+        ];
+
+  let replaced = false;
+  let next = content;
+  for (const regex of patterns) {
+    next = next.replace(regex, (_match, cr) => {
+      replaced = true;
+      return `L[${JSON.stringify(enKey)}] = ${JSON.stringify(zhVal)}${cr}`;
+    });
+  }
+  return { content: next, replaced };
+}
+
+/**
+ * 上游 zhCN.lua 里已有译文但译错 / 仍为英文原文的条目，统一在此强制覆盖。
+ * 与 ICEHUD_TRANSLATIONS（只补缺失）分开维护：这里必须覆盖成功，否则玩家看到的
+ * 就是错译或英文。
+ */
+export const ICEHUD_OVERRIDES = {
+  // 施法条模块（CastBar）：勾上它才会恢复暴雪原生施法条，错译会直接导致玩家找不到开关
+  "Show default cast bar": "显示暴雪默认施法条",
+  "Whether or not to show the default cast bar.":
+    "是否同时保留暴雪自带的默认施法条。IceHUD 的施法条默认会接管原生施法条，勾选此项后需要重载界面（/reload）才会恢复原生条。",
+  "Reverse channeling": "引导法术反向填充",
+  "Whether or not to reverse the direction of the cast bar when a spell is being channeled. For example, if a normal cast causes this bar to fill up, then checking this option will cause a channeled spell to empty the bar instead.":
+    "引导类法术是否反向填充施法条。例如普通施法会让条逐渐填充，勾选后引导法术会让条逐渐清空。",
+  "Respect lag tolerance": "沿用游戏自带的延迟容限",
+  "When checked, if a 'Custom Lag Tolerance' is set in the game's Combat options, the lag indicator will always use that tolerance value. Otherwise, it uses the computed latency.":
+    "勾选后，如果游戏战斗设置里自定义了延迟容限，延迟指示器始终使用该容限值；否则使用计算出的延迟。",
+  "Defines when cast bar should flash on instant spells": "设置瞬发法术触发施法条闪烁的时机",
+  "Defines when cast bar should flash on failed spells": "设置施法失败时施法条闪烁的时机",
+  "Empower stage label display": "蓄力阶段标签显示",
+  "How to display the stage of an empowered spell": "蓄力法术的阶段标签如何显示",
+  "Stage %d": "第 %d 阶段",
+  Failed: "失败",
+  Interrupted: "被打断",
+  "Don't show": "不显示",
+  "Whether or not to show the rank of a spell being cast.": "是否显示正在施放法术的等级。",
+  "Whether or not to show the remaining cast time of a spell being cast.":
+    "是否显示正在施放法术的剩余施法时间。",
+  // 其余与施法条同屏出现、容易被误认为施法条开关的条目
+  "Show during cast": "施法时显示",
+};
+
 export const ICEHUD_TRANSLATIONS = {
   "A custom bar has been created and can be configured through Module Settings => MyCustomBar. It is highly recommended that you change the bar name of this module so that it's easier to identify.": "已创建自定义状态条，可在模块设置 => MyCustomBar 中配置。强烈建议修改此模块的条名称，以便更容易识别。",
   "A custom cooldown bar has been created and can be configured through Module Settings => MyCustomCD. It is highly recommended that you change the bar name of this module so that it's easier to identify.": "已创建自定义冷却条，可在模块设置 => MyCustomCD 中配置。强烈建议修改此模块的条名称，以便更容易识别。",
@@ -71,19 +142,25 @@ export const ICEHUD_TRANSLATIONS = {
   "Reset to defaults": "恢复默认设置"
 };
 
+/**
+ * 对已被上游翻译但内容错误 / 仍是英文的条目做强制覆盖。
+ * 只处理 zhCN.lua 中确实存在的键，不会凭空追加条目（避免与上游键集合漂移）。
+ * @param {string} zhCNContent - 上游 zhCN.lua 全文
+ * @param {Record<string, string>} overrides - 英文 → 中文覆盖表
+ * @returns {string} 覆盖后的全文
+ */
+export function applyIceHUDOverrides(zhCNContent, overrides = ICEHUD_OVERRIDES) {
+  let patched = zhCNContent;
+  for (const [enKey, zhVal] of Object.entries(overrides)) {
+    patched = replaceLocaleLine(patched, enKey, zhVal, 'force').content;
+  }
+  return patched;
+}
+
 export function patchIceHUDZhCN(zhCNContent) {
   let patched = zhCNContent;
   for (const [enKey, zhVal] of Object.entries(ICEHUD_TRANSLATIONS)) {
-    // Look for --[[Translation missing --]] followed by L["enKey"] = ...
-    const escaped = enKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const regex = new RegExp(`--\\[\\[Translation missing --\\]\\]\\r?\\nL\\[[ \\t]*["'\`]${escaped}["'\`][ \\t]*\\]\\s*=\\s*.*`, 'g');
-    if (regex.test(patched)) {
-      patched = patched.replace(regex, `L[${JSON.stringify(enKey)}] = ${JSON.stringify(zhVal)}`);
-    } else {
-      // Also match without the comment if it already has an assignment
-      const regexDirect = new RegExp(`L\\[[ \\t]*["'\`]${escaped}["'\`][ \\t]*\\]\\s*=\\s*true`, 'g');
-      patched = patched.replace(regexDirect, `L[${JSON.stringify(enKey)}] = ${JSON.stringify(zhVal)}`);
-    }
+    patched = replaceLocaleLine(patched, enKey, zhVal, 'missing').content;
   }
 
   // Also replace any remaining simple missing translations like L["Word"] = true
@@ -94,5 +171,5 @@ export function patchIceHUDZhCN(zhCNContent) {
     return `L[${JSON.stringify(k)}] = ${JSON.stringify(v || k)}`;
   });
 
-  return patched;
+  return applyIceHUDOverrides(patched);
 }

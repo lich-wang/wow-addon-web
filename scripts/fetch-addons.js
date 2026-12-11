@@ -557,7 +557,7 @@ async function processBlackthornes() {
 // 3. IceHUD
 // ---------------------------------------------------------------------------
 async function processIceHUD() {
-  let url = 'https://github.com/parnic/ice-hud/releases/download/v1.17.28/IceHUD-v1.17.28.zip';
+  let url = 'https://github.com/parnic/ice-hud/releases/download/v1.17.34/IceHUD-v1.17.34.zip';
   const latest = await getLatestGitHubRelease('parnic/ice-hud', name => name.endsWith('.zip') && !name.includes('nolib'));
   if (latest?.url) url = latest.url;
 
@@ -1397,6 +1397,13 @@ async function main() {
     await processBlackthornes();
     await finalizeBundledTocs(['blackthornes-tradeskills.zip']);
     writeBundledVersions();
+    return;
+  }
+  if (onlyArg === 'icehud') {
+    await processIceHUD();
+    await finalizeBundledTocs(['icehud.zip']);
+    writeBundledVersions();
+    console.log(describeHosting(verifyAddonHosting({ ids: ['icehud'], addonsDir: OUTPUT_DIR })));
     return;
   }
   if (onlyArg === 'fogger') {

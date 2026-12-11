@@ -172,6 +172,10 @@ jobs:
       - name: Run Blackthornes zhCN name patch tests
         run: npm run test:btnames
 
+      # 保障：IceHUD zhCN 覆盖层能修正错译（施法条开关「显示减益施放条」）且不破坏 Lua 语法
+      - name: Run IceHUD zhCN override tests
+        run: npm run test:icehud
+
   openmap-chunks:
     name: OpenMap 内容定义分块校验
     runs-on: ubuntu-latest
