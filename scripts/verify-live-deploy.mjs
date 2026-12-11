@@ -25,6 +25,12 @@
  *     --parts-concurrency <n>  分片并发数，默认 8
  *
  * 退出码：全部通过 0，任一失败 1；明细写入 .cache/live-deploy-check.json。
+ *
+ * 注意：生产域名 /addons/*.zip 等资源在 Cloudflare 边缘有 4 小时缓存（实测
+ * `cache-control: public, max-age=14400`，且 `public/_headers` 的
+ * `max-age=0, must-revalidate` 在边缘未生效），**改请求头无法绕过**。所以凡「内容随部署
+ * 变化」的请求都经 withCacheBuster 拼上 `v=<版本>` 或 `cb=<nonce>` 换缓存键，
+ * 否则会把刚部署成功误判成「线上还是旧版本」。
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -51,6 +57,32 @@ const RETRIES = Number(argValue('--retries', '6'));
 const PARTS_CONCURRENCY = Number(argValue('--parts-concurrency', '8'));
 
 const LOCAL_WIKI_DIR = path.join(ROOT, 'public/wiki');
+
+/**
+ * 本次运行的缓存穿透 token：清单/首页这类「版本号未知」的资源用它兜底，
+ * 至少保证不会命中上一次巡检留下的缓存键。
+ */
+const RUN_NONCE = process.env.LIVE_CHECK_NONCE || String(Date.now());
+
+/**
+ * 给「内容会随部署变化」的资源拼上缓存穿透参数。
+ *
+ * 背景：`public/_headers` 里给 `/addons/*.zip` 写的是 `max-age=0, must-revalidate`，
+ * 但 Cloudflare 边缘实际按 4 小时缓存（实测 `cache-control: public, max-age=14400`、
+ * `cf-cache-status: HIT`），而且**请求头里的 Cache-Control / Pragma 改不了边缘命中结果**。
+ * 只有不同的 URL 才会被当成不同的缓存键，所以统一用查询参数穿透：
+ *   - 版本号已知时用 `v=<version>`，与前端 `withVersionQuery()` 的口径一致；
+ *   - 版本号未知时用 `cb=<RUN_NONCE>`。
+ *
+ * @param {string} url - 原始 URL（可以已带查询串）
+ * @param {string} [version] - 期望版本号；已知就传，未知留空
+ * @returns {string} 加好缓存穿透参数的 URL
+ */
+export function withCacheBuster(url, version) {
+  const sep = url.includes('?') ? '&' : '?';
+  const token = version ? `v=${encodeURIComponent(version)}` : `cb=${RUN_NONCE}`;
+  return `${url}${sep}${token}`;
+}
 
 const checks = [];
 const record = (name, ok, detail = '') => {
@@ -186,12 +218,14 @@ async function inspectZip(buf) {
 async function checkSiteEntry() {
   const name = '首页可访问且引用的 JS bundle 可下载';
   try {
-    const { buf } = await fetchBuf(`${BASE}/`);
+    const { buf } = await fetchBuf(withCacheBuster(`${BASE}/`));
     const html = buf.toString('utf8');
     const src = /<script[^>]+src="([^"]*assets\/[^"]+\.js)"/i.exec(html)?.[1];
     if (!src) return record(name, false, '首页未引用 assets/*.js');
     const url = src.startsWith('http') ? src : `${BASE}${src.startsWith('/') ? '' : '/'}${src}`;
-    const { buf: js } = await fetchBuf(url);
+    // assets/* 是内容寻址（文件名带 hash）且声明了 immutable，本身不需要穿透；
+    // 仍加一次 cb，防止同名 bundle 在滚动发布期间被旧 HTML 指向。
+    const { buf: js } = await fetchBuf(withCacheBuster(url));
     record(name, js.length > 10000, `${path.basename(src)} ${(js.length / 1024).toFixed(0)} KB`);
   } catch (err) {
     record(name, false, err.message);
@@ -204,7 +238,9 @@ async function checkAddonZips(manifest) {
     const name = `${id}.zip 可下载且完整`;
     const expected = manifest[id]?.version || '';
     try {
-      const { buf, headers } = await fetchBuf(`${BASE}/addons/${id}.zip`);
+      // 关键：按版本号穿透边缘缓存，否则会拿 4 小时前的旧包，把「刚部署成功」误判成
+      // 「线上还是旧版本」。见 withCacheBuster 的注释。
+      const { buf, headers } = await fetchBuf(withCacheBuster(`${BASE}/addons/${id}.zip`, expected));
       if (buf.length === 0) throw new Error('响应 0 字节');
       const ct = headers.get('content-type') || '';
       if (/^text\/html/i.test(ct)) throw new Error(`返回 HTML 而非 ZIP（content-type=${ct}）`);
@@ -232,7 +268,12 @@ async function checkOpenMapParts(manifest) {
 
   let live;
   try {
-    live = JSON.parse((await fetchBuf(`${BASE}/addons/openmap/parts.json`)).buf.toString('utf8'));
+    // parts.json 是「指向当前版本」的清单，最容易被 4 小时边缘缓存卡住，必须穿透。
+    const partsUrl = withCacheBuster(
+      `${BASE}/addons/openmap/parts.json`,
+      expectedEntry.version
+    );
+    live = JSON.parse((await fetchBuf(partsUrl)).buf.toString('utf8'));
   } catch (err) {
     return record('openmap parts.json 可下载', false, err.message);
   }
@@ -291,7 +332,7 @@ async function checkWikiAssets() {
   const name = COMPARE_LOCAL ? '/wiki/*.lua 可下载且与清单/本地构建一致' : '/wiki/*.lua 可下载且与清单自洽';
   let manifest;
   try {
-    manifest = JSON.parse((await fetchBuf(`${BASE}/wiki/.manifest.json`)).buf.toString('utf8'));
+    manifest = JSON.parse((await fetchBuf(withCacheBuster(`${BASE}/wiki/.manifest.json`))).buf.toString('utf8'));
   } catch (err) {
     return record(name, false, `.manifest.json 获取失败：${err.message}`);
   }
@@ -302,7 +343,8 @@ async function checkWikiAssets() {
   const problems = [];
   for (const file of outputs) {
     try {
-      const { buf } = await fetchBuf(`${BASE}/wiki/${file}`);
+      // 文件名不带 hash，靠 manifest 里的 sha256 做穿透：内容变了 URL 就变。
+      const { buf } = await fetchBuf(withCacheBuster(`${BASE}/wiki/${file}`, manifest.outputs[file]));
       if (buf.length < 1000) {
         problems.push(`${file} 只有 ${buf.length} 字节`);
         continue;
@@ -330,7 +372,7 @@ async function checkWikiAssets() {
 async function checkDesktopClient() {
   let info;
   try {
-    info = JSON.parse((await fetchBuf(`${BASE}/downloads/client-version.json`)).buf.toString('utf8'));
+    info = JSON.parse((await fetchBuf(withCacheBuster(`${BASE}/downloads/client-version.json`))).buf.toString('utf8'));
   } catch (err) {
     return record('/downloads/client-version.json 可下载', false, err.message);
   }
@@ -397,7 +439,13 @@ async function main() {
   console.log(`\n[✓] 线上校验全部通过（${checks.length} 项），明细见 .cache/live-deploy-check.json`);
 }
 
-main().catch((err) => {
-  console.error(`[✗] 校验脚本异常：${err.message}`);
-  process.exit(1);
-});
+// 被单测 import 时不要触网跑整套校验，只在作为脚本直接执行时才执行 main()
+const invokedDirectly =
+  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (invokedDirectly) {
+  main().catch((err) => {
+    console.error(`[✗] 校验脚本异常：${err.message}`);
+    process.exit(1);
+  });
+}
