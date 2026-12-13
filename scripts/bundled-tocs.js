@@ -6,10 +6,11 @@ import { posix } from 'node:path';
 // 于是用户本地残留的旧版 Camelot 清单会压过新下载的代码：Questie 12.10.0 的清单缺
 // Modules\Map\ProfessionStations.lua，配 12.12.0 的模块就让 OnLogin 直接 nil 报错。
 //
-// 这里对每个随网站分发的插件包做两件事，覆盖所有插件而不只是 Questie：
+// 这里对每个随网站分发的插件包做三件事，覆盖所有插件而不只是 Questie：
 //   1) 对齐：任何 *_Forever.toc 都补一份内容完全一致的 *_Camelot.toc（缺失补建、内容不同覆盖），
 //      反向也补齐（只有 Camelot 时补 Forever），保证客户端无论加载哪一份都是本期代码；
-//   2) 校验：所有 TOC 引用的文件必须真的在包里，且 Forever / Camelot 两份清单必须字节一致，
+//   2) 对齐「文件夹同名清单」：见下方 PLAIN_TOC_MIRROR_FOLDERS 的说明；
+//   3) 校验：所有 TOC 引用的文件必须真的在包里，且 Forever / Camelot 两份清单必须字节一致，
 //      不满足就让 fetch-addons 构建失败，把「清单与代码漂移」挡在发布之前。
 
 /** 客户端优先级更高的 flavor 后缀，以及需要与之一致的别名后缀 */
@@ -18,6 +19,28 @@ const CLIENT_PREFERRED_FLAVOR = 'Camelot';
 
 /** 可能出现在 TOC 文件名里的 flavor 后缀（Questie 用 `_`，QuestieTrace 用 `-`） */
 const FLAVOR_SUFFIX_RE = /^(.*)([_-])(Forever|Camelot)\.toc$/i;
+
+/**
+ * 必须额外保留「文件夹同名清单」（`<Folder>/<Folder>.toc`）的插件目录。
+ *
+ * 背景：`QuestieDB.toc` 这个名字历史上出现过，而且在用户的 AddOns 目录里可能长期残留。
+ * 客户端与本站自己的扫描器都优先按「文件夹同名」匹配 TOC（见 `src-tauri/src/bridge.rs`、
+ * `agent/src/main.rs`、`agent/wow_agent.py` 里的 `format!("{}.toc", folder_name)`），
+ * 而安装器只会「覆盖写入」、不删除旧文件（桌面端/助手的清理仍需 Rust 改动，
+ * 见 issue #222）。因此只要包内**没有** `QuestieDB.toc`，用户本地那份陈旧残留就永远不会
+ * 被覆盖 —— 它一直指向旧版行号/旧版引用清单，`QuestieDB` 于是加载失败，
+ * 连带声明了 `Dependencies: QuestieDB` 的 WoWF 一起挂掉。
+ *
+ * 反过来说，只要包内带上与当期 `QuestieDB_Forever.toc` 字节一致的 `QuestieDB.toc`，
+ * 任何一次覆盖安装都会把陈旧残留顶掉，无需依赖删除逻辑。
+ *
+ * 注意这里必须是**显式白名单**而不是「所有带 flavor 后缀的目录都补一份同名清单」：
+ * - `Questie/Questie.toc` 是上游的「客户端不受支持」提示桩，与 `Questie_Forever.toc` 语义完全不同；
+ * - `SpellActivationOverlay/SpellActivationOverlay.toc` 是一份 `## Interface: , , , , ,` 的通用清单，
+ *   同样不该被 Forever 版覆盖。
+ * 只有 QuestieDB 这种「上游只发 flavor 版、但历史上发过同名版、且同名版就是同一份数据」的目录才适用。
+ */
+const PLAIN_TOC_MIRROR_FOLDERS = ['QuestieDB'];
 
 /**
  * 只看插件根目录下的 TOC（跳过 Libs/ 等子目录里的库内清单）
@@ -114,6 +137,23 @@ export async function syncFlavorTocs(zip) {
     written.push(`${toc.dir}/${targetFile}`);
   }
 
+  // 第三轮：白名单目录额外补一份「文件夹同名清单」，把用户本地可能残留的旧同名清单覆盖掉
+  // （安装器只覆盖写入，不删除旧文件；同名清单缺失会让残留永久生效，见 PLAIN_TOC_MIRROR_FOLDERS）
+  for (const folder of PLAIN_TOC_MIRROR_FOLDERS) {
+    const sourcePath = findEntryIgnoreCase(zip, `${folder}/${folder}_${CANONICAL_FLAVOR}.toc`);
+    if (!sourcePath) continue;
+    const sourceBuf = await zip.file(sourcePath).async('nodebuffer');
+    const plainPath = `${folder}/${folder}.toc`;
+    const existingPath = findEntryIgnoreCase(zip, plainPath);
+    if (existingPath) {
+      const existingBuf = await zip.file(existingPath).async('nodebuffer');
+      if (existingBuf.equals(sourceBuf)) continue;
+    }
+    const writePath = existingPath ?? plainPath;
+    zip.file(writePath, sourceBuf);
+    written.push(writePath);
+  }
+
   return written;
 }
 
@@ -181,6 +221,26 @@ export async function validateFlavorTocs(zip) {
     ]);
     if (!canonicalBuf.equals(aliasBuf)) {
       problems.push(`${aliasPath} 与 ${toc.path} 内容不一致（半更新会导致初始化报错）`);
+    }
+  }
+
+  // 白名单目录必须带上与 Forever 字节一致的「文件夹同名清单」：
+  // 缺了它，用户本地陈旧的同名清单就会永久生效（安装器只覆盖写入，不删旧文件），
+  // 表现是 QuestieDB 加载失败并连带 WoWF 报 Failed to load missing dependency。
+  for (const folder of PLAIN_TOC_MIRROR_FOLDERS) {
+    const sourcePath = findEntryIgnoreCase(zip, `${folder}/${folder}_${CANONICAL_FLAVOR}.toc`);
+    if (!sourcePath) continue;
+    const plainPath = findEntryIgnoreCase(zip, `${folder}/${folder}.toc`);
+    if (!plainPath) {
+      problems.push(`${folder} 缺少文件夹同名清单 ${folder}/${folder}.toc（本地残留的旧同名清单将永久生效）`);
+      continue;
+    }
+    const [sourceBuf, plainBuf] = await Promise.all([
+      zip.file(sourcePath).async('nodebuffer'),
+      zip.file(plainPath).async('nodebuffer'),
+    ]);
+    if (!sourceBuf.equals(plainBuf)) {
+      problems.push(`${plainPath} 与 ${sourcePath} 内容不一致（同名清单会压过 flavor 清单）`);
     }
   }
 

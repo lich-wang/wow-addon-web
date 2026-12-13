@@ -162,3 +162,104 @@ test('注释行与跨目录 `..\\` 引用不会被误判', async () => {
 
   assert.deepEqual(await validateFlavorTocs(zip), []);
 });
+
+// ---------------------------------------------------------------------------
+// 「文件夹同名清单」镜像：QuestieDB 本地残留的旧 QuestieDB.toc 曾导致
+// QuestieDB 加载失败，并连带 WoWF 报 Failed to load missing dependency [QuestieDB]。
+// ---------------------------------------------------------------------------
+
+test('QuestieDB 会额外补一份与 Forever 字节一致的同名清单', async () => {
+  const zip = await makeZip({
+    QuestieDB: { toc: 'QuestieDB_Forever.toc', files: ['src\\api.lua', 'deprecations.lua'] },
+  });
+
+  const written = await syncFlavorTocs(zip);
+
+  assert.deepEqual(written, ['QuestieDB/QuestieDB_Camelot.toc', 'QuestieDB/QuestieDB.toc']);
+  const forever = await zip.file('QuestieDB/QuestieDB_Forever.toc').async('nodebuffer');
+  const plain = await zip.file('QuestieDB/QuestieDB.toc').async('nodebuffer');
+  assert.ok(forever.equals(plain), '同名清单必须与 Forever 清单字节一致');
+  assert.deepEqual(await validateFlavorTocs(zip), []);
+});
+
+test('本地残留的陈旧 QuestieDB.toc 会被当期清单覆盖', async () => {
+  const zip = new JSZip();
+  // 当期代码：Forever 清单引用 4 个新文件
+  zip.file(
+    'QuestieDB/QuestieDB_Forever.toc',
+    makeToc('1.1.14', [
+      'src\\api.lua',
+      'deprecations.lua',
+      'support\\Forever\\PetFood\\petFoodForever.lua',
+      'src\\corrections\\Forever\\traces\\foreverQuestDynamicTraces.lua',
+    ])
+  );
+  for (const f of [
+    'src/api.lua',
+    'deprecations.lua',
+    'support/Forever/PetFood/petFoodForever.lua',
+    'src/corrections/Forever/traces/foreverQuestDynamicTraces.lua',
+  ]) {
+    zip.file(`QuestieDB/${f}`, '-- module');
+  }
+  // 用户本地残留的旧同名清单（只有 1 个引用，行号表也是旧的）
+  zip.file('QuestieDB/QuestieDB.toc', makeToc('1.0.13', ['src\\api.lua']));
+
+  const written = await syncFlavorTocs(zip);
+
+  assert.ok(written.includes('QuestieDB/QuestieDB.toc'), `残留清单未被覆盖：${written.join(', ')}`);
+  const plain = await zip.file('QuestieDB/QuestieDB.toc').async('string');
+  assert.match(plain, /1\.1\.14/);
+  assert.match(plain, /petFoodForever\.lua/);
+  assert.doesNotMatch(plain, /1\.0\.13/);
+  assert.deepEqual(await validateFlavorTocs(zip), []);
+});
+
+test('QuestieDB 缺同名清单会被判为错误（否则本地残留永久生效）', async () => {
+  const zip = new JSZip();
+  zip.file('QuestieDB/QuestieDB_Forever.toc', makeToc('1.1.14', ['src\\api.lua']));
+  zip.file('QuestieDB/src/api.lua', '-- module');
+  // 只补 Camelot、不补同名清单，模拟「同步逻辑被删掉」的回归
+  zip.file('QuestieDB/QuestieDB_Camelot.toc', makeToc('1.1.14', ['src\\api.lua']));
+
+  const problems = await validateFlavorTocs(zip);
+
+  assert.equal(problems.length, 1, problems.join(' | '));
+  assert.match(problems[0], /缺少文件夹同名清单 QuestieDB\/QuestieDB\.toc/);
+});
+
+test('同名清单与 Forever 不一致时会被判为错误', async () => {
+  const zip = new JSZip();
+  zip.file('QuestieDB/QuestieDB_Forever.toc', makeToc('1.1.14', ['src\\api.lua']));
+  zip.file('QuestieDB/src/api.lua', '-- module');
+  zip.file('QuestieDB/QuestieDB_Camelot.toc', makeToc('1.1.14', ['src\\api.lua']));
+  zip.file('QuestieDB/QuestieDB.toc', makeToc('1.0.13', ['src\\api.lua']));
+
+  const problems = await validateFlavorTocs(zip);
+
+  assert.equal(problems.length, 1, problems.join(' | '));
+  assert.match(problems[0], /QuestieDB\/QuestieDB\.toc 与 QuestieDB\/QuestieDB_Forever\.toc 内容不一致/);
+});
+
+test('白名单之外的目录不会被塞进同名清单（Questie 的提示桩 / SAPO 的通用清单）', async () => {
+  const zip = await makeZip({
+    Questie: { toc: 'Questie_Forever.toc', files: ['Modules\\GameVersionError.lua'] },
+    SpellActivationOverlay: { toc: 'SpellActivationOverlay_Forever.toc', files: ['components\\constants.lua'] },
+  });
+  // 上游原样的「不受支持客户端」提示桩与通用清单，语义与 Forever 版不同，必须原样保留
+  const questieStub = '## Interface: 00000\n## Title: unsupported client\nModules\\GameVersionError.lua\n';
+  const sapoGeneric = '## Interface: , , , , , \n## Title: SpellActivationOverlay\ncomponents\\constants.lua\n';
+  zip.file('Questie/Questie.toc', questieStub);
+  zip.file('SpellActivationOverlay/SpellActivationOverlay.toc', sapoGeneric);
+
+  await syncFlavorTocs(zip);
+
+  assert.equal(await zip.file('Questie/Questie.toc').async('string'), questieStub, 'Questie.toc 提示桩被覆盖了');
+  assert.equal(
+    await zip.file('SpellActivationOverlay/SpellActivationOverlay.toc').async('string'),
+    sapoGeneric,
+    'SAPO 通用清单被覆盖了'
+  );
+  // 白名单目录不存在时，校验也不应该凭空要求同名清单
+  assert.deepEqual(await validateFlavorTocs(zip), []);
+});
