@@ -1387,6 +1387,13 @@ async function main() {
     writeBundledVersions();
     return;
   }
+  if (onlyArg === 'questie' || onlyArg === 'questie-forever') {
+    await processQuestieForever();
+    await finalizeBundledTocs(['questie-forever.zip']);
+    writeBundledVersions();
+    console.log(describeHosting(verifyAddonHosting({ ids: ['questie-forever'], addonsDir: OUTPUT_DIR })));
+    return;
+  }
   if (onlyArg === 'openmap') {
     await processOpenMap();
     await finalizeBundledTocs(['openmap.zip']);

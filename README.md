@@ -75,6 +75,27 @@
 
 ---
 
+## 🩺 常见问题：QuestieDB 加载失败 / WoWF 跟着起不来
+
+`Logs\FrameXML.log` 里出现下面两行，几乎都是 **QuestieDB 目录里残留了旧版同名清单**：
+
+```
+AddOn [QuestieDB] failure to load: missing
+AddOn [WoWF] Failed to load missing dependency [QuestieDB]
+```
+
+原因：安装器只「覆盖写入」、不删除旧文件（清理逻辑见 issue #222）。如果 `Interface\AddOns\QuestieDB\`
+下留着一份**旧版**的 `QuestieDB.toc`，而新包又没带同名清单，这份残留就永远不会被顶掉。
+
+**本站安装包已保证 `QuestieDB.toc` / `QuestieDB_Forever.toc` / `QuestieDB_Camelot.toc` 三份内容
+完全一致**，正常更新一次即可自动修复。若仍报错，请手动删掉整个 `Interface\AddOns\QuestieDB`
+文件夹后重新安装一次（不要只覆盖），并在更新前完全退出游戏客户端。
+
+> 自查：三个 `.toc` 的文件大小应**完全相同**。若 `QuestieDB.toc` 明显比另外两个大，
+> 说明它是旧版残留，正是本节描述的故障。
+
+---
+
 ## 🛠️ 技术栈与项目结构
 
 - **前端框架**：React 19 + TypeScript + Vite 6

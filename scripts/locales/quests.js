@@ -294,10 +294,10 @@ export async function patchQuestieDB(zip) {
       zip.file(tocPath, toc);
     }
   }
-  // 不再额外生成 QuestieDB/QuestieDB.toc 副本：这份 TOC 内嵌了 18 MB 的 Base64+CBOR 元数据，
-  // 每多一份副本就要多压 ~8 MB，三份会把 zip 顶到 Cloudflare Pages 的 25 MiB 单文件上限
-  // （实测 25.6 MiB 直接部署失败）。客户端按 flavor 选 Forever / Camelot，仓库内也没有读取
-  // QuestieDB.toc 的代码，保留 Forever + Camelot 两份即可。
+  // 不再在这里生成 QuestieDB.toc：这份 TOC 内嵌了 18 MB 的 Base64+CBOR 元数据，
+  // 每多一份副本就要多压 ~4 MB。副本本身仍然需要（否则用户本地的同名残留永远不会被覆盖），
+  // 但统一由 scripts/bundled-tocs.js 在裁剪完本地化块之后补，避免「裁了一份、漏了另一份」
+  // 造成三份清单内容不一致。
   const foreverToc = zip.file('QuestieDB/QuestieDB_Forever.toc');
   if (foreverToc) {
     const content = await foreverToc.async('string');
