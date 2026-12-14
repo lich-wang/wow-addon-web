@@ -21,6 +21,21 @@ const CLIENT_PREFERRED_FLAVOR = 'Camelot';
 const FLAVOR_SUFFIX_RE = /^(.*)([_-])(Forever|Camelot)\.toc$/i;
 
 /**
+ * 匹配「插件目录名 + 分隔符 + Forever/Camelot」形式的 flavor 清单。
+ * 必须校验前缀与目录名一致（忽略大小写），否则像 `GearInsight_Forever/GearInsight_Forever.toc`
+ * 这样目录名本身就以 `_Forever` 结尾的普通同名清单会被误判成 flavor 清单，凭空生成一个
+ * 客户端根本不会加载的 `GearInsight_Camelot.toc`。
+ * @param {{ dir: string, file: string }} toc
+ * @returns {RegExpMatchArray | null}
+ */
+function matchFlavorToc(toc) {
+  const m = toc.file.match(FLAVOR_SUFFIX_RE);
+  if (!m) return null;
+  if (m[1].toLowerCase() !== toc.dir.toLowerCase()) return null;
+  return m;
+}
+
+/**
  * 必须额外保留「文件夹同名清单」（`<Folder>/<Folder>.toc`）的插件目录。
  *
  * 背景：`QuestieDB.toc` 这个名字历史上出现过，而且在用户的 AddOns 目录里可能长期残留。
@@ -98,7 +113,7 @@ export async function syncFlavorTocs(zip) {
   // 第一轮：Forever 是权威版本，覆盖任何残留的 Camelot 清单
   const canonical = [];
   for (const toc of tocs) {
-    const m = toc.file.match(FLAVOR_SUFFIX_RE);
+    const m = matchFlavorToc(toc);
     if (!m || m[3].toLowerCase() !== CANONICAL_FLAVOR.toLowerCase()) continue;
     canonical.push({ toc, targetFile: replaceFlavor(toc.file, CLIENT_PREFERRED_FLAVOR) });
   }
@@ -121,7 +136,7 @@ export async function syncFlavorTocs(zip) {
   // 第二轮：只有 Camelot 没有 Forever 的包，补一份 Forever，保证扫描器与客户端读到同一份清单
   const camelotOnly = [];
   for (const toc of tocs) {
-    const m = toc.file.match(FLAVOR_SUFFIX_RE);
+    const m = matchFlavorToc(toc);
     if (!m || m[3].toLowerCase() !== CLIENT_PREFERRED_FLAVOR.toLowerCase()) continue;
     const counterpartFile = replaceFlavor(toc.file, CANONICAL_FLAVOR);
     // tocs 是同步前的快照，这里按当前 zip 状态判断是否已有 Forever
@@ -207,7 +222,7 @@ export async function validateFlavorTocs(zip) {
 
   // Forever 与 Camelot 必须同时存在且字节一致
   for (const toc of tocs) {
-    const m = toc.file.match(FLAVOR_SUFFIX_RE);
+    const m = matchFlavorToc(toc);
     if (!m || m[3].toLowerCase() !== CANONICAL_FLAVOR.toLowerCase()) continue;
     const aliasFile = replaceFlavor(toc.file, CLIENT_PREFERRED_FLAVOR);
     const aliasPath = findEntryIgnoreCase(zip, `${toc.dir}/${aliasFile}`);

@@ -1475,6 +1475,79 @@ async function processTargetPanel() {
   console.log(`[✓] target-panel.zip generated (${(outBuf.length / (1024 * 1024)).toFixed(2)} MB)`);
 }
 
+// ---------------------------------------------------------------------------
+// 17. GearInsight Forever (无限全能助手 for WoW Forever)
+// ---------------------------------------------------------------------------
+async function processGearInsightForever() {
+  const cacheName = 'gearinsight-forever.zip';
+  const CF_PROJECT_ID = 1733020;
+
+  const candidates = [];
+  const latestCf = await getLatestCurseForgeFile(
+    CF_PROJECT_ID,
+    (name, file) =>
+      /^GearInsight_Forever-.*\.zip$/i.test(name) &&
+      (!Array.isArray(file?.gameVersionTypeIds) || file.gameVersionTypeIds.includes(FOREVER_GAME_VERSION_TYPE_ID)),
+    { allowBeta: true }
+  );
+  if (latestCf?.url) {
+    candidates.push({ label: 'CurseForge', url: latestCf.url });
+  }
+
+  const tryLoadCandidate = async (candidateUrl) => {
+    const rawBuf = await downloadBuffer(candidateUrl);
+    const parsedZip = await JSZip.loadAsync(rawBuf, { checkCRC32: true });
+    const version = await readTocVersion(parsedZip, 'GearInsight_Forever/GearInsight_Forever.toc');
+    if (!version) {
+      throw new Error('GearInsight_Forever/GearInsight_Forever.toc 缺失或未包含 Version 字段');
+    }
+    // 只缓存「验证通过」的原始上游包，避免坏包/错误页污染缓存
+    writeUpstreamCache(cacheName, rawBuf, candidateUrl);
+    return { rawBuf, version, sourceUrl: candidateUrl };
+  };
+
+  let loaded = null;
+  let lastError = null;
+  const triedUrls = new Set();
+
+  for (const { label, url } of candidates) {
+    if (!url || triedUrls.has(url)) continue;
+    triedUrls.add(url);
+    try {
+      loaded = await tryLoadCandidate(url);
+      console.log(`[GearInsight Forever] Loaded from ${label}`);
+      break;
+    } catch (err) {
+      lastError = err;
+      console.warn(`[Warn] GearInsight Forever ${label} failed (${err.message}), trying next source...`);
+    }
+  }
+
+  if (!loaded) {
+    const cachePath = path.join(UPSTREAM_CACHE_DIR, cacheName);
+    const cacheSourcePath = `${cachePath}.source`;
+    if (!fs.existsSync(cachePath)) {
+      throw lastError || new Error('GearInsight Forever download failed and no upstream cache is available');
+    }
+    console.log(`[Cache Fallback] All remote sources failed, using cached upstream: ${cachePath}`);
+    const cachedBuf = fs.readFileSync(cachePath);
+    const cachedZip = await JSZip.loadAsync(cachedBuf, { checkCRC32: true });
+    const version = await readTocVersion(cachedZip, 'GearInsight_Forever/GearInsight_Forever.toc');
+    if (!version) {
+      throw new Error('Cached GearInsight Forever ZIP is missing GearInsight_Forever/GearInsight_Forever.toc Version');
+    }
+    const cachedSource = fs.existsSync(cacheSourcePath)
+      ? fs.readFileSync(cacheSourcePath, 'utf-8').trim() || 'cache://unknown'
+      : 'cache://unknown';
+    loaded = { rawBuf: cachedBuf, version, sourceUrl: cachedSource };
+  }
+
+  const outPath = path.join(OUTPUT_DIR, 'gearinsight-forever.zip');
+  fs.writeFileSync(outPath, loaded.rawBuf);
+  recordBundledVersion('gearinsight-forever', loaded.version, loaded.sourceUrl);
+  console.log(`[✓] gearinsight-forever.zip saved (${(loaded.rawBuf.length / (1024 * 1024)).toFixed(2)} MB)`);
+}
+
 async function ensureClientBinaries() {
   const downloadsDir = path.resolve('public/downloads');
   if (!fs.existsSync(downloadsDir)) {
@@ -1656,6 +1729,13 @@ async function main() {
     console.log(describeHosting(verifyAddonHosting({ ids: ['target-panel'], addonsDir: OUTPUT_DIR })));
     return;
   }
+  if (onlyArg === 'gearinsight' || onlyArg === 'gearinsight-forever' || onlyArg === 'gi') {
+    await processGearInsightForever();
+    await finalizeBundledTocs(['gearinsight-forever.zip']);
+    writeBundledVersions();
+    console.log(describeHosting(verifyAddonHosting({ ids: ['gearinsight-forever'], addonsDir: OUTPUT_DIR })));
+    return;
+  }
 
   console.log('=== Fetching & Bundling Curated Addons for wow.lich.tech ===');
   await ensureClientBinaries();
@@ -1674,12 +1754,13 @@ async function main() {
   await processForeverChatGuard();
   await processForeverCleanse();
   await processTargetPanel();
+  await processGearInsightForever();
   await processWoWF(questieDbBuf);
   await finalizeBundledTocs();
   writeBundledVersions();
   // 硬约束：每个插件的安装包都必须能在 public/ 下找到，绝不允许线上回退到外部下载源
   console.log(describeHosting(verifyAddonHosting({ ids: Object.keys(bundledVersions), addonsDir: OUTPUT_DIR })));
-  console.log('=== All 16 Addons successfully bundled & localized into public/addons/ ===');
+  console.log('=== All 17 Addons successfully bundled & localized into public/addons/ ===');
 }
 
 main().catch(err => {

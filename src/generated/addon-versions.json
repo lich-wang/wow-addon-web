@@ -27,6 +27,10 @@
     "version": "v0.2.0",
     "source": "https://github.com/Ninjaskurk/forever-mouse-tooltip/releases/download/v0.2.0/ForeverMouseTooltip-0.2.0.zip"
   },
+  "gearinsight-forever": {
+    "version": "v1.14.6",
+    "source": "https://edge.forgecdn.net/files/10304/130/GearInsight_Forever-1.14.6.zip"
+  },
   "icehud": {
     "version": "v1.17.35",
     "source": "https://github.com/parnic/ice-hud/releases/download/v1.17.35/IceHUD-v1.17.35.zip"

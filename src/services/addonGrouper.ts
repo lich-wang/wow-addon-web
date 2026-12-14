@@ -92,6 +92,17 @@ const KNOWN_BUNDLES: BundleRule[] = [
       return lower.startsWith('btwquests') && lower !== 'btwquests';
     },
   },
+  {
+    id: 'gearinsight-forever',
+    mainFolder: 'GearInsight_Forever',
+    matcher: (f) => {
+      const lower = f.toLowerCase();
+      return (
+        lower.startsWith('gearinsight_forever_') &&
+        lower !== 'gearinsight_forever'
+      );
+    },
+  },
 ];
 
 /**

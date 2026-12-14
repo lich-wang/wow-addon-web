@@ -263,3 +263,29 @@ test('白名单之外的目录不会被塞进同名清单（Questie 的提示桩
   // 白名单目录不存在时，校验也不应该凭空要求同名清单
   assert.deepEqual(await validateFlavorTocs(zip), []);
 });
+
+test('目录名本身以 _Forever 结尾的普通同名清单不会被误判为 flavor 清单', async () => {
+  const zip = await makeZip({
+    GearInsight_Forever: { toc: 'GearInsight_Forever.toc', files: ['Core.lua'] },
+  });
+
+  const written = await syncFlavorTocs(zip);
+
+  assert.deepEqual(written, []);
+  assert.equal(zip.file('GearInsight_Forever/GearInsight_Camelot.toc'), null);
+  assert.deepEqual(await validateFlavorTocs(zip), []);
+});
+
+test('目录名以 _Forever 结尾时，真正带 flavor 后缀的清单仍能正常补齐', async () => {
+  const zip = await makeZip({
+    GearInsight_Forever: { toc: 'GearInsight_Forever_Forever.toc', files: ['Core.lua'] },
+  });
+
+  const written = await syncFlavorTocs(zip);
+
+  assert.deepEqual(written, ['GearInsight_Forever/GearInsight_Forever_Camelot.toc']);
+  const forever = await zip.file('GearInsight_Forever/GearInsight_Forever_Forever.toc').async('nodebuffer');
+  const camelot = await zip.file('GearInsight_Forever/GearInsight_Forever_Camelot.toc').async('nodebuffer');
+  assert.ok(forever.equals(camelot));
+  assert.deepEqual(await validateFlavorTocs(zip), []);
+});
