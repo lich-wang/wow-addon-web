@@ -51,6 +51,10 @@
     "version": "2026.12.01.1",
     "source": "https://github.com/Goblin-Engineering-Company/SBF/releases/download/2026.12.01.1/SBF-2026.12.01.1.zip"
   },
+  "shadowed-unit-frames": {
+    "version": "v4.6.17",
+    "source": "https://github.com/NoSelph/ShadowedUnitFrames/releases/download/v4.6.17/v4.6.17-retail-forever.zip"
+  },
   "spellactivationoverlay": {
     "version": "v3.1.6",
     "source": "https://github.com/ennvina/spellactivationoverlay/releases/download/v3.1.6/SpellActivationOverlay-3.1.6-universal.zip"
