@@ -19,6 +19,10 @@
     "version": "v1.2.2",
     "source": "https://github.com/DoctorB/forever-chatguard/releases/download/v1.2.2/ForeverChatGuard-v1.2.2.zip"
   },
+  "forever-cleanse": {
+    "version": "v0.4.1",
+    "source": "https://edge.forgecdn.net/files/9877/964/ForeverCleanse.zip"
+  },
   "forever-mouse-tooltip": {
     "version": "v0.2.0",
     "source": "https://github.com/Ninjaskurk/forever-mouse-tooltip/releases/download/v0.2.0/ForeverMouseTooltip-0.2.0.zip"

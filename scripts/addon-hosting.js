@@ -28,6 +28,7 @@ export const REQUIRED_ADDON_IDS = [
   'dungeonsforever',
   'fogger',
   'forever-chatguard',
+  'forever-cleanse',
   'forever-mouse-tooltip',
   'icehud',
   'layer-anarchy',

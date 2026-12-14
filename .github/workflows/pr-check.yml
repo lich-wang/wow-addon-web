@@ -176,6 +176,10 @@ jobs:
       - name: Run IceHUD zhCN override tests
         run: npm run test:icehud
 
+      # 保障：Forever Cleanse 的源码包重定根、zhCN 占位符顺序与 TOC 中文元数据补丁幂等
+      - name: Run Forever Cleanse zhCN patch tests
+        run: npm run test:cleanse
+
       # 保障：线上巡检脚本对 Cloudflare 4 小时边缘缓存做了缓存穿透（否则会把刚部署成功误判成旧版本）
       - name: Run live deploy cache-buster tests
         run: npm run test:live

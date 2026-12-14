@@ -13,6 +13,7 @@ import { patchForeverMouseTooltip } from './locales/tooltip.js';
 import { patchFogger } from './locales/fogger.js';
 import { patchLayerAnarchy } from './locales/layerAnarchy.js';
 import { patchForeverChatGuard } from './locales/foreverChatGuard.js';
+import { patchForeverCleanse } from './locales/foreverCleanse.js';
 import {
   applyTextPatches,
   btDisplayPatches,
@@ -174,11 +175,14 @@ async function downloadBuffer(url, cacheName, releaseTag, signal) {
  * @param {number} projectId - CurseForge 项目 ID（见插件 TOC 的 X-Curse-Project-ID）
  * @param {(fileName: string, file: { gameVersionTypeIds?: number[] }) => boolean} [fileMatch] - 文件名/文件元信息匹配断言
  *   （如仅匹配 -forever.zip 变体，或用 gameVersionTypeIds 限定必须包含无限服 88568）
+ * @param {{ allowBeta?: boolean }} [options] - allowBeta: 允许 Beta 文件（部分插件上游只发 beta）
  * @returns {Promise<{ tag: string, fileName: string, url: string } | null>} 最新正式版信息
  */
-async function getLatestCurseForgeFile(projectId, fileMatch = () => true) {
+async function getLatestCurseForgeFile(projectId, fileMatch = () => true, options = {}) {
   const pageSize = 30;
   const maxPages = 5;
+  // releaseType: 1 = Release, 2 = Beta, 3 = Alpha
+  const acceptedReleaseTypes = options.allowBeta ? [1, 2] : [1];
   try {
     for (let pageIndex = 0; pageIndex < maxPages; pageIndex++) {
       const apiUrl =
@@ -188,10 +192,10 @@ async function getLatestCurseForgeFile(projectId, fileMatch = () => true) {
       if (!res.ok) throw new Error(`CurseForge API HTTP ${res.status}`);
       const data = await res.json();
       const files = Array.isArray(data.data) ? data.data : [];
-      // releaseType: 1 = Release, 2 = Beta, 3 = Alpha；只分发正式版
+      // releaseType: 1 = Release, 2 = Beta, 3 = Alpha；默认只分发正式版
       const file = files.find(
         f =>
-          f.releaseType === 1 &&
+          acceptedReleaseTypes.includes(f.releaseType) &&
           typeof f.fileName === 'string' &&
           f.fileName.endsWith('.zip') &&
           fileMatch(f.fileName, f)
@@ -205,6 +209,40 @@ async function getLatestCurseForgeFile(projectId, fileMatch = () => true) {
     throw new Error('no matching release file');
   } catch (err) {
     console.warn(`[Warn] Failed to query latest CurseForge file for project ${projectId}: ${err.message}`);
+  }
+  return null;
+}
+
+/**
+ * 查询仓库里匹配的最新标签。
+ * Forever Cleanse 每次发版只推 `cf/v<version>` 标签并上传 CurseForge，仓库里没有 Release，
+ * 所以不能走 getLatestGitHubRelease；而 GitHub 的 tags 接口不保证顺序，
+ * 因此这里按标签里的数字版本号自行排序，避免取到旧的。
+ * @param {string} repo - GitHub 仓库全名（owner/repo）
+ * @param {(tagName: string) => boolean} tagMatch - 标签匹配断言
+ * @returns {Promise<string | null>} 版本号最大的匹配标签，失败时返回 null
+ */
+async function getLatestGitHubTag(repo, tagMatch) {
+  try {
+    const apiUrl = `https://api.github.com/repos/${repo}/tags?per_page=100`;
+    const res = await fetch(apiUrl, { headers: GITHUB_HEADERS });
+    if (!res.ok) throw new Error(`GitHub API HTTP ${res.status}`);
+    const tags = await res.json();
+    if (!Array.isArray(tags)) return null;
+    const names = tags.map(t => t.name).filter(name => typeof name === 'string' && tagMatch(name));
+    if (names.length === 0) return null;
+    const numericParts = name => (name.match(/\d+/g) || []).map(Number);
+    return names.sort((a, b) => {
+      const pa = numericParts(a);
+      const pb = numericParts(b);
+      for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+        const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+        if (diff !== 0) return diff;
+      }
+      return 0;
+    }).pop();
+  } catch (err) {
+    console.warn(`[Warn] Failed to query tags for ${repo}: ${err.message}`);
   }
   return null;
 }
@@ -1267,6 +1305,101 @@ async function processWoWF(questieDbBuf = null) {
   recordBundledVersion('wowf', await readTocVersion(zip, 'WoWF/WoWF.toc'), source);
 }
 
+// ---------------------------------------------------------------------------
+// 15. Forever Cleanse (解除诅咒 / 驱散 for WoW Forever)
+// ---------------------------------------------------------------------------
+async function processForeverCleanse() {
+  const cacheName = 'forever-cleanse.zip';
+  // CurseForge 项目 1817840；上游只发 beta（releaseType 2）并把 1.60.1 写进 gameVersionTypeIds
+  const CF_PROJECT_ID = 1817840;
+  // 不写死任何「已知版本」兜底地址：否则一次网络抖动就会把很久以前的包当成最新版发布上线。
+  // 全部远端源都失败时交给 downloadBuffer 的上游缓存回退（保留它真实的版本号）。
+
+  // 优先 CurseForge：发行包已经是 ForeverCleanse/ 标准结构（0.26 MB），且带上游的正式构建
+  const candidates = [];
+  const latestCf = await getLatestCurseForgeFile(
+    CF_PROJECT_ID,
+    (name, file) =>
+      /^ForeverCleanse.*\.zip$/i.test(name) &&
+      (!Array.isArray(file?.gameVersionTypeIds) || file.gameVersionTypeIds.includes(FOREVER_GAME_VERSION_TYPE_ID)),
+    { allowBeta: true }
+  );
+  if (latestCf?.url) {
+    candidates.push({ label: 'CurseForge', url: latestCf.url });
+  }
+
+  // 其次 GitHub 发版标签：仓库是 addon/ForeverCleanse 布局，源码包需重定根与裁剪（8 MB → 0.54 MB）
+  const latestTag = await getLatestGitHubTag('Stalioot/forever-cleanse', name => /^cf\/v\d/.test(name));
+  if (latestTag) {
+    candidates.push({
+      label: `GitHub tag ${latestTag}`,
+      url: `https://github.com/Stalioot/forever-cleanse/archive/refs/tags/${latestTag}.zip`,
+    });
+  }
+
+  const tryLoadCandidate = async (candidateUrl) => {
+    const rawBuf = await downloadBuffer(candidateUrl);
+    const parsedZip = await JSZip.loadAsync(rawBuf, { checkCRC32: true });
+    const { moved, dropped } = await patchForeverCleanse(parsedZip);
+    if (moved.length > 0) {
+      console.log(`[Forever Cleanse] Re-rooted ${moved.length} entries into ${path.basename(candidateUrl)}`);
+    }
+    if (dropped.length > 0) {
+      console.log(`[Forever Cleanse] Dropped ${dropped.length} files outside the addon folder`);
+    }
+    // 只缓存「验证通过」的原始上游包：cache fallback 时会重新打补丁，
+    // 若缓存已打过补丁，重定根/词条替换就成了重复注入
+    writeUpstreamCache(cacheName, rawBuf, candidateUrl);
+    return { zip: parsedZip, sourceUrl: candidateUrl };
+  };
+
+  let loaded = null;
+  let lastError = null;
+  const triedUrls = new Set();
+
+  for (const { label, url } of candidates) {
+    if (!url || triedUrls.has(url)) continue;
+    triedUrls.add(url);
+    try {
+      loaded = await tryLoadCandidate(url);
+      console.log(`[Forever Cleanse] Loaded from ${label}`);
+      break;
+    } catch (err) {
+      lastError = err;
+      console.warn(`[Warn] Forever Cleanse ${label} failed (${err.message}), trying next source...`);
+    }
+  }
+
+  if (!loaded) {
+    const cachePath = path.join(UPSTREAM_CACHE_DIR, cacheName);
+    const cacheSourcePath = `${cachePath}.source`;
+    if (!fs.existsSync(cachePath)) {
+      throw lastError || new Error('Forever Cleanse download failed and no upstream cache is available');
+    }
+    console.log(`[Cache Fallback] All remote sources failed, using cached upstream: ${cachePath}`);
+    const cachedZip = await JSZip.loadAsync(fs.readFileSync(cachePath), { checkCRC32: true });
+    await patchForeverCleanse(cachedZip);
+    const cachedSource = fs.existsSync(cacheSourcePath)
+      ? fs.readFileSync(cacheSourcePath, 'utf-8').trim() || 'cache://unknown'
+      : 'cache://unknown';
+    loaded = { zip: cachedZip, sourceUrl: cachedSource };
+  }
+
+  const outPath = path.join(OUTPUT_DIR, 'forever-cleanse.zip');
+  const outBuf = await loaded.zip.generateAsync({
+    type: 'nodebuffer',
+    compression: 'DEFLATE',
+    compressionOptions: { level: 9 },
+  });
+  fs.writeFileSync(outPath, outBuf);
+  recordBundledVersion(
+    'forever-cleanse',
+    await readTocVersion(loaded.zip, 'ForeverCleanse/ForeverCleanse.toc'),
+    loaded.sourceUrl
+  );
+  console.log(`[✓] forever-cleanse.zip generated (${(outBuf.length / (1024 * 1024)).toFixed(2)} MB)`);
+}
+
 async function ensureClientBinaries() {
   const downloadsDir = path.resolve('public/downloads');
   if (!fs.existsSync(downloadsDir)) {
@@ -1434,6 +1567,13 @@ async function main() {
     console.log(describeHosting(verifyAddonHosting({ ids: ['forever-chatguard'], addonsDir: OUTPUT_DIR })));
     return;
   }
+  if (onlyArg === 'forever-cleanse' || onlyArg === 'forevercleanse' || onlyArg === 'cleanse') {
+    await processForeverCleanse();
+    await finalizeBundledTocs(['forever-cleanse.zip']);
+    writeBundledVersions();
+    console.log(describeHosting(verifyAddonHosting({ ids: ['forever-cleanse'], addonsDir: OUTPUT_DIR })));
+    return;
+  }
 
   console.log('=== Fetching & Bundling Curated Addons for wow.lich.tech ===');
   await ensureClientBinaries();
@@ -1450,12 +1590,13 @@ async function main() {
   await processFogger();
   await processLayerAnarchy();
   await processForeverChatGuard();
+  await processForeverCleanse();
   await processWoWF(questieDbBuf);
   await finalizeBundledTocs();
   writeBundledVersions();
   // 硬约束：每个插件的安装包都必须能在 public/ 下找到，绝不允许线上回退到外部下载源
   console.log(describeHosting(verifyAddonHosting({ ids: Object.keys(bundledVersions), addonsDir: OUTPUT_DIR })));
-  console.log('=== All 14 Addons successfully bundled & localized into public/addons/ ===');
+  console.log('=== All 15 Addons successfully bundled & localized into public/addons/ ===');
 }
 
 main().catch(err => {
