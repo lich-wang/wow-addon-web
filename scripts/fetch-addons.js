@@ -14,7 +14,7 @@ import { patchFogger } from './locales/fogger.js';
 import { patchLayerAnarchy } from './locales/layerAnarchy.js';
 import { patchForeverChatGuard } from './locales/foreverChatGuard.js';
 import { patchForeverCleanse } from './locales/foreverCleanse.js';
-import { patchShadowedUnitFrames } from './locales/shadowedUnitFrames.js';
+import { patchTargetPanel } from './locales/targetPanel.js';
 import {
   applyTextPatches,
   btDisplayPatches,
@@ -1402,23 +1402,17 @@ async function processForeverCleanse() {
 }
 
 // ---------------------------------------------------------------------------
-// 16. Shadowed Unit Frames Redux (经典头像框体 for WoW Forever)
+// 16. TargetPanel (紧凑目标与焦点面板 for WoW Forever)
 // ---------------------------------------------------------------------------
-async function processShadowedUnitFrames() {
-  const cacheName = 'shadowed-unit-frames.zip';
-  const CF_PROJECT_ID = 1449430;
-  const isForeverZip = name => /-retail-forever\.zip$/i.test(name);
+async function processTargetPanel() {
+  const cacheName = 'target-panel.zip';
+  const CF_PROJECT_ID = 1711529;
 
   const candidates = [];
-  const latestGithub = await getLatestGitHubRelease('NoSelph/ShadowedUnitFrames', isForeverZip);
-  if (latestGithub?.url) {
-    candidates.push({ label: `GitHub ${latestGithub.tag || 'latest'}`, url: latestGithub.url });
-  }
-
   const latestCf = await getLatestCurseForgeFile(
     CF_PROJECT_ID,
     (name, file) =>
-      isForeverZip(name) &&
+      /^TargetPanel-.*\.zip$/i.test(name) &&
       (!Array.isArray(file?.gameVersionTypeIds) || file.gameVersionTypeIds.includes(FOREVER_GAME_VERSION_TYPE_ID))
   );
   if (latestCf?.url) {
@@ -1428,7 +1422,7 @@ async function processShadowedUnitFrames() {
   const tryLoadCandidate = async (candidateUrl) => {
     const rawBuf = await downloadBuffer(candidateUrl);
     const parsedZip = await JSZip.loadAsync(rawBuf, { checkCRC32: true });
-    await patchShadowedUnitFrames(parsedZip);
+    await patchTargetPanel(parsedZip);
     // 只缓存「验证通过」的原始上游包：cache fallback 时会重新打补丁
     writeUpstreamCache(cacheName, rawBuf, candidateUrl);
     return { zip: parsedZip, sourceUrl: candidateUrl };
@@ -1443,11 +1437,11 @@ async function processShadowedUnitFrames() {
     triedUrls.add(url);
     try {
       loaded = await tryLoadCandidate(url);
-      console.log(`[Shadowed Unit Frames Redux] Loaded from ${label}`);
+      console.log(`[TargetPanel] Loaded from ${label}`);
       break;
     } catch (err) {
       lastError = err;
-      console.warn(`[Warn] Shadowed Unit Frames Redux ${label} failed (${err.message}), trying next source...`);
+      console.warn(`[Warn] TargetPanel ${label} failed (${err.message}), trying next source...`);
     }
   }
 
@@ -1455,18 +1449,18 @@ async function processShadowedUnitFrames() {
     const cachePath = path.join(UPSTREAM_CACHE_DIR, cacheName);
     const cacheSourcePath = `${cachePath}.source`;
     if (!fs.existsSync(cachePath)) {
-      throw lastError || new Error('Shadowed Unit Frames Redux download failed and no upstream cache is available');
+      throw lastError || new Error('TargetPanel download failed and no upstream cache is available');
     }
     console.log(`[Cache Fallback] All remote sources failed, using cached upstream: ${cachePath}`);
     const cachedZip = await JSZip.loadAsync(fs.readFileSync(cachePath), { checkCRC32: true });
-    await patchShadowedUnitFrames(cachedZip);
+    await patchTargetPanel(cachedZip);
     const cachedSource = fs.existsSync(cacheSourcePath)
       ? fs.readFileSync(cacheSourcePath, 'utf-8').trim() || 'cache://unknown'
       : 'cache://unknown';
     loaded = { zip: cachedZip, sourceUrl: cachedSource };
   }
 
-  const outPath = path.join(OUTPUT_DIR, 'shadowed-unit-frames.zip');
+  const outPath = path.join(OUTPUT_DIR, 'target-panel.zip');
   const outBuf = await loaded.zip.generateAsync({
     type: 'nodebuffer',
     compression: 'DEFLATE',
@@ -1474,11 +1468,11 @@ async function processShadowedUnitFrames() {
   });
   fs.writeFileSync(outPath, outBuf);
   recordBundledVersion(
-    'shadowed-unit-frames',
-    await readTocVersion(loaded.zip, 'ShadowedUnitFrames/ShadowedUnitFrames.toc'),
+    'target-panel',
+    await readTocVersion(loaded.zip, 'TargetPanel/TargetPanel.toc'),
     loaded.sourceUrl
   );
-  console.log(`[✓] shadowed-unit-frames.zip generated (${(outBuf.length / (1024 * 1024)).toFixed(2)} MB)`);
+  console.log(`[✓] target-panel.zip generated (${(outBuf.length / (1024 * 1024)).toFixed(2)} MB)`);
 }
 
 async function ensureClientBinaries() {
@@ -1655,11 +1649,11 @@ async function main() {
     console.log(describeHosting(verifyAddonHosting({ ids: ['forever-cleanse'], addonsDir: OUTPUT_DIR })));
     return;
   }
-  if (onlyArg === 'shadowed-unit-frames' || onlyArg === 'shadowedunitframes' || onlyArg === 'suf') {
-    await processShadowedUnitFrames();
-    await finalizeBundledTocs(['shadowed-unit-frames.zip']);
+  if (onlyArg === 'target-panel' || onlyArg === 'targetpanel' || onlyArg === 'tp') {
+    await processTargetPanel();
+    await finalizeBundledTocs(['target-panel.zip']);
     writeBundledVersions();
-    console.log(describeHosting(verifyAddonHosting({ ids: ['shadowed-unit-frames'], addonsDir: OUTPUT_DIR })));
+    console.log(describeHosting(verifyAddonHosting({ ids: ['target-panel'], addonsDir: OUTPUT_DIR })));
     return;
   }
 
@@ -1679,7 +1673,7 @@ async function main() {
   await processLayerAnarchy();
   await processForeverChatGuard();
   await processForeverCleanse();
-  await processShadowedUnitFrames();
+  await processTargetPanel();
   await processWoWF(questieDbBuf);
   await finalizeBundledTocs();
   writeBundledVersions();

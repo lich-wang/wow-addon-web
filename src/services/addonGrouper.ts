@@ -36,17 +36,6 @@ const KNOWN_BUNDLES: BundleRule[] = [
       f.toLowerCase().startsWith('icehud_') && f.toLowerCase() !== 'icehud',
   },
   {
-    id: 'shadowed-unit-frames',
-    mainFolder: 'ShadowedUnitFrames',
-    matcher: (f) => {
-      const lower = f.toLowerCase();
-      return (
-        lower.startsWith('shadoweduf_') ||
-        (lower.startsWith('shadowedunitframes_') && lower !== 'shadowedunitframes')
-      );
-    },
-  },
-  {
     id: 'dbm',
     mainFolder: 'DBM-Core',
     matcher: (f) => {
