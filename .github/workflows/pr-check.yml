@@ -180,9 +180,9 @@ jobs:
       - name: Run Forever Cleanse zhCN patch tests
         run: npm run test:cleanse
 
-      # 保障：Shadowed Unit Frames Redux 的 zhCN 补全、Lua 语法、16001 清单与 TOC 元数据补丁幂等
-      - name: Run Shadowed Unit Frames zhCN patch tests
-        run: npm run test:suf
+      # 保障：TargetPanel 的简中界面注入、Lua 语法、16001 清单与 TOC 元数据补丁幂等
+      - name: Run TargetPanel zhCN patch tests
+        run: npm run test:targetpanel
 
       # 保障：线上巡检脚本对 Cloudflare 4 小时边缘缓存做了缓存穿透（否则会把刚部署成功误判成旧版本）
       - name: Run live deploy cache-buster tests

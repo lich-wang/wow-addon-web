@@ -36,8 +36,8 @@ export const REQUIRED_ADDON_IDS = [
   'openmap',
   'questie-forever',
   'sbf',
-  'shadowed-unit-frames',
   'spellactivationoverlay',
+  'target-panel',
   'wowf',
 ];
 
