@@ -30,6 +30,7 @@ export const REQUIRED_ADDON_IDS = [
   'forever-chatguard',
   'forever-cleanse',
   'forever-mouse-tooltip',
+  'gearinsight-forever',
   'icehud',
   'layer-anarchy',
   'lueur',
