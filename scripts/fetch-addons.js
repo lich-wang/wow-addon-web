@@ -14,6 +14,7 @@ import { patchFogger } from './locales/fogger.js';
 import { patchLayerAnarchy } from './locales/layerAnarchy.js';
 import { patchForeverChatGuard } from './locales/foreverChatGuard.js';
 import { patchForeverCleanse } from './locales/foreverCleanse.js';
+import { patchShadowedUnitFrames } from './locales/shadowedUnitFrames.js';
 import {
   applyTextPatches,
   btDisplayPatches,
@@ -1400,6 +1401,86 @@ async function processForeverCleanse() {
   console.log(`[✓] forever-cleanse.zip generated (${(outBuf.length / (1024 * 1024)).toFixed(2)} MB)`);
 }
 
+// ---------------------------------------------------------------------------
+// 16. Shadowed Unit Frames Redux (经典头像框体 for WoW Forever)
+// ---------------------------------------------------------------------------
+async function processShadowedUnitFrames() {
+  const cacheName = 'shadowed-unit-frames.zip';
+  const CF_PROJECT_ID = 1449430;
+  const isForeverZip = name => /-retail-forever\.zip$/i.test(name);
+
+  const candidates = [];
+  const latestGithub = await getLatestGitHubRelease('NoSelph/ShadowedUnitFrames', isForeverZip);
+  if (latestGithub?.url) {
+    candidates.push({ label: `GitHub ${latestGithub.tag || 'latest'}`, url: latestGithub.url });
+  }
+
+  const latestCf = await getLatestCurseForgeFile(
+    CF_PROJECT_ID,
+    (name, file) =>
+      isForeverZip(name) &&
+      (!Array.isArray(file?.gameVersionTypeIds) || file.gameVersionTypeIds.includes(FOREVER_GAME_VERSION_TYPE_ID))
+  );
+  if (latestCf?.url) {
+    candidates.push({ label: 'CurseForge', url: latestCf.url });
+  }
+
+  const tryLoadCandidate = async (candidateUrl) => {
+    const rawBuf = await downloadBuffer(candidateUrl);
+    const parsedZip = await JSZip.loadAsync(rawBuf, { checkCRC32: true });
+    await patchShadowedUnitFrames(parsedZip);
+    // 只缓存「验证通过」的原始上游包：cache fallback 时会重新打补丁
+    writeUpstreamCache(cacheName, rawBuf, candidateUrl);
+    return { zip: parsedZip, sourceUrl: candidateUrl };
+  };
+
+  let loaded = null;
+  let lastError = null;
+  const triedUrls = new Set();
+
+  for (const { label, url } of candidates) {
+    if (!url || triedUrls.has(url)) continue;
+    triedUrls.add(url);
+    try {
+      loaded = await tryLoadCandidate(url);
+      console.log(`[Shadowed Unit Frames Redux] Loaded from ${label}`);
+      break;
+    } catch (err) {
+      lastError = err;
+      console.warn(`[Warn] Shadowed Unit Frames Redux ${label} failed (${err.message}), trying next source...`);
+    }
+  }
+
+  if (!loaded) {
+    const cachePath = path.join(UPSTREAM_CACHE_DIR, cacheName);
+    const cacheSourcePath = `${cachePath}.source`;
+    if (!fs.existsSync(cachePath)) {
+      throw lastError || new Error('Shadowed Unit Frames Redux download failed and no upstream cache is available');
+    }
+    console.log(`[Cache Fallback] All remote sources failed, using cached upstream: ${cachePath}`);
+    const cachedZip = await JSZip.loadAsync(fs.readFileSync(cachePath), { checkCRC32: true });
+    await patchShadowedUnitFrames(cachedZip);
+    const cachedSource = fs.existsSync(cacheSourcePath)
+      ? fs.readFileSync(cacheSourcePath, 'utf-8').trim() || 'cache://unknown'
+      : 'cache://unknown';
+    loaded = { zip: cachedZip, sourceUrl: cachedSource };
+  }
+
+  const outPath = path.join(OUTPUT_DIR, 'shadowed-unit-frames.zip');
+  const outBuf = await loaded.zip.generateAsync({
+    type: 'nodebuffer',
+    compression: 'DEFLATE',
+    compressionOptions: { level: 9 },
+  });
+  fs.writeFileSync(outPath, outBuf);
+  recordBundledVersion(
+    'shadowed-unit-frames',
+    await readTocVersion(loaded.zip, 'ShadowedUnitFrames/ShadowedUnitFrames.toc'),
+    loaded.sourceUrl
+  );
+  console.log(`[✓] shadowed-unit-frames.zip generated (${(outBuf.length / (1024 * 1024)).toFixed(2)} MB)`);
+}
+
 async function ensureClientBinaries() {
   const downloadsDir = path.resolve('public/downloads');
   if (!fs.existsSync(downloadsDir)) {
@@ -1574,6 +1655,13 @@ async function main() {
     console.log(describeHosting(verifyAddonHosting({ ids: ['forever-cleanse'], addonsDir: OUTPUT_DIR })));
     return;
   }
+  if (onlyArg === 'shadowed-unit-frames' || onlyArg === 'shadowedunitframes' || onlyArg === 'suf') {
+    await processShadowedUnitFrames();
+    await finalizeBundledTocs(['shadowed-unit-frames.zip']);
+    writeBundledVersions();
+    console.log(describeHosting(verifyAddonHosting({ ids: ['shadowed-unit-frames'], addonsDir: OUTPUT_DIR })));
+    return;
+  }
 
   console.log('=== Fetching & Bundling Curated Addons for wow.lich.tech ===');
   await ensureClientBinaries();
@@ -1591,12 +1679,13 @@ async function main() {
   await processLayerAnarchy();
   await processForeverChatGuard();
   await processForeverCleanse();
+  await processShadowedUnitFrames();
   await processWoWF(questieDbBuf);
   await finalizeBundledTocs();
   writeBundledVersions();
   // 硬约束：每个插件的安装包都必须能在 public/ 下找到，绝不允许线上回退到外部下载源
   console.log(describeHosting(verifyAddonHosting({ ids: Object.keys(bundledVersions), addonsDir: OUTPUT_DIR })));
-  console.log('=== All 15 Addons successfully bundled & localized into public/addons/ ===');
+  console.log('=== All 16 Addons successfully bundled & localized into public/addons/ ===');
 }
 
 main().catch(err => {
