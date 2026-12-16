@@ -4,16 +4,16 @@
     "source": "https://edge.forgecdn.net/files/10214/741/Bagnon-12.1.18.zip"
   },
   "blackthornes-tradeskills": {
-    "version": "v1.74.1",
-    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.74.1/Blackthornes_TS-v1.74.1-forever.zip"
+    "version": "v1.75.0",
+    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.75.0/Blackthornes_TS-v1.75.0-forever.zip"
   },
   "dungeonsforever": {
     "version": "v2.2.63",
     "source": "https://edge.forgecdn.net/files/10302/582/DungeonsForever2.2.63.zip"
   },
   "fogger": {
-    "version": "v3.3.1",
-    "source": "https://edge.forgecdn.net/files/9870/861/Fogger-3.3.1.zip"
+    "version": "v3.4.1",
+    "source": "https://edge.forgecdn.net/files/10325/820/Fogger-3.4.1.zip"
   },
   "forever-chatguard": {
     "version": "v1.2.2",
@@ -44,16 +44,16 @@
     "source": "/addons/openmap/parts.json"
   },
   "questie-forever": {
-    "version": "v12.20.0 + DB v1.1.14",
-    "source": "https://edge.forgecdn.net/files/10255/185/Questie-v12.20.0.zip + https://github.com/Questie/QuestieDB/releases/download/v1.1.14/QuestieDB-1.1.14-Forever.zip"
+    "version": "v12.20.0 + DB v1.1.15",
+    "source": "https://edge.forgecdn.net/files/10255/185/Questie-v12.20.0.zip + https://github.com/Questie/QuestieDB/releases/download/v1.1.15/QuestieDB-1.1.15-Forever.zip"
   },
   "sbf": {
     "version": "2026.12.01.1",
     "source": "https://github.com/Goblin-Engineering-Company/SBF/releases/download/2026.12.01.1/SBF-2026.12.01.1.zip"
   },
   "spellactivationoverlay": {
-    "version": "v3.2.0",
-    "source": "https://github.com/ennvina/spellactivationoverlay/releases/download/v3.2.0/SpellActivationOverlay-3.2.0-universal.zip"
+    "version": "v3.2.1",
+    "source": "https://github.com/ennvina/spellactivationoverlay/releases/download/v3.2.1/SpellActivationOverlay-3.2.1-universal.zip"
   },
   "target-panel": {
     "version": "v1.0.1-forever-beta",
