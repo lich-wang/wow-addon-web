@@ -15,6 +15,7 @@ import { patchLayerAnarchy } from './locales/layerAnarchy.js';
 import { patchForeverChatGuard } from './locales/foreverChatGuard.js';
 import { patchForeverCleanse } from './locales/foreverCleanse.js';
 import { patchTargetPanel } from './locales/targetPanel.js';
+import { patchForeverCharacterPanel } from './locales/foreverCharacterPanel.js';
 import {
   applyTextPatches,
   btDisplayPatches,
@@ -1475,6 +1476,80 @@ async function processTargetPanel() {
   console.log(`[✓] target-panel.zip generated (${(outBuf.length / (1024 * 1024)).toFixed(2)} MB)`);
 }
 
+// ---------------------------------------------------------------------------
+// 17. ForeverCharacterPanel (角色面板与装备属性增强 for WoW Forever)
+// ---------------------------------------------------------------------------
+async function processForeverCharacterPanel() {
+  const cacheName = 'forever-character-panel.zip';
+  const CF_PROJECT_ID = 1824304;
+
+  const candidates = [];
+  const latestCf = await getLatestCurseForgeFile(
+    CF_PROJECT_ID,
+    (name, file) =>
+      /^ForeverCharacterPanel-[\d.]+\.zip$/i.test(name) &&
+      (!Array.isArray(file?.gameVersionTypeIds) || file.gameVersionTypeIds.includes(FOREVER_GAME_VERSION_TYPE_ID))
+  );
+  if (latestCf?.url) {
+    candidates.push({ label: 'CurseForge', url: latestCf.url });
+  }
+
+  const tryLoadCandidate = async (candidateUrl) => {
+    const rawBuf = await downloadBuffer(candidateUrl);
+    const parsedZip = await JSZip.loadAsync(rawBuf, { checkCRC32: true });
+    await patchForeverCharacterPanel(parsedZip);
+    // 只缓存「验证通过」的原始上游包：cache fallback 时会重新打补丁
+    writeUpstreamCache(cacheName, rawBuf, candidateUrl);
+    return { zip: parsedZip, sourceUrl: candidateUrl };
+  };
+
+  let loaded = null;
+  let lastError = null;
+  const triedUrls = new Set();
+
+  for (const { label, url } of candidates) {
+    if (!url || triedUrls.has(url)) continue;
+    triedUrls.add(url);
+    try {
+      loaded = await tryLoadCandidate(url);
+      console.log(`[ForeverCharacterPanel] Loaded from ${label}`);
+      break;
+    } catch (err) {
+      lastError = err;
+      console.warn(`[Warn] ForeverCharacterPanel ${label} failed (${err.message}), trying next source...`);
+    }
+  }
+
+  if (!loaded) {
+    const cachePath = path.join(UPSTREAM_CACHE_DIR, cacheName);
+    const cacheSourcePath = `${cachePath}.source`;
+    if (!fs.existsSync(cachePath)) {
+      throw lastError || new Error('ForeverCharacterPanel download failed and no upstream cache is available');
+    }
+    console.log(`[Cache Fallback] All remote sources failed, using cached upstream: ${cachePath}`);
+    const cachedZip = await JSZip.loadAsync(fs.readFileSync(cachePath), { checkCRC32: true });
+    await patchForeverCharacterPanel(cachedZip);
+    const cachedSource = fs.existsSync(cacheSourcePath)
+      ? fs.readFileSync(cacheSourcePath, 'utf-8').trim() || 'cache://unknown'
+      : 'cache://unknown';
+    loaded = { zip: cachedZip, sourceUrl: cachedSource };
+  }
+
+  const outPath = path.join(OUTPUT_DIR, 'forever-character-panel.zip');
+  const outBuf = await loaded.zip.generateAsync({
+    type: 'nodebuffer',
+    compression: 'DEFLATE',
+    compressionOptions: { level: 9 },
+  });
+  fs.writeFileSync(outPath, outBuf);
+  recordBundledVersion(
+    'forever-character-panel',
+    await readTocVersion(loaded.zip, 'ForeverCharacterPanel/ForeverCharacterPanel.toc'),
+    loaded.sourceUrl
+  );
+  console.log(`[✓] forever-character-panel.zip generated (${(outBuf.length / (1024 * 1024)).toFixed(2)} MB)`);
+}
+
 async function ensureClientBinaries() {
   const downloadsDir = path.resolve('public/downloads');
   if (!fs.existsSync(downloadsDir)) {
@@ -1656,6 +1731,13 @@ async function main() {
     console.log(describeHosting(verifyAddonHosting({ ids: ['target-panel'], addonsDir: OUTPUT_DIR })));
     return;
   }
+  if (onlyArg === 'forever-character-panel' || onlyArg === 'forevercharacterpanel' || onlyArg === 'fcp') {
+    await processForeverCharacterPanel();
+    await finalizeBundledTocs(['forever-character-panel.zip']);
+    writeBundledVersions();
+    console.log(describeHosting(verifyAddonHosting({ ids: ['forever-character-panel'], addonsDir: OUTPUT_DIR })));
+    return;
+  }
 
   console.log('=== Fetching & Bundling Curated Addons for wow.lich.tech ===');
   await ensureClientBinaries();
@@ -1674,12 +1756,13 @@ async function main() {
   await processForeverChatGuard();
   await processForeverCleanse();
   await processTargetPanel();
+  await processForeverCharacterPanel();
   await processWoWF(questieDbBuf);
   await finalizeBundledTocs();
   writeBundledVersions();
   // 硬约束：每个插件的安装包都必须能在 public/ 下找到，绝不允许线上回退到外部下载源
   console.log(describeHosting(verifyAddonHosting({ ids: Object.keys(bundledVersions), addonsDir: OUTPUT_DIR })));
-  console.log('=== All 16 Addons successfully bundled & localized into public/addons/ ===');
+  console.log('=== All 17 Addons successfully bundled & localized into public/addons/ ===');
 }
 
 main().catch(err => {

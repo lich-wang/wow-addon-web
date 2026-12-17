@@ -184,6 +184,10 @@ jobs:
       - name: Run TargetPanel zhCN patch tests
         run: npm run test:targetpanel
 
+      # 保障：ForeverCharacterPanel 的简中 UI、233 条附魔中文库、CJK 字体回退与 TOC 元数据补丁幂等
+      - name: Run ForeverCharacterPanel zhCN patch tests
+        run: npm run test:fcp
+
       # 保障：线上巡检脚本对 Cloudflare 4 小时边缘缓存做了缓存穿透（否则会把刚部署成功误判成旧版本）
       - name: Run live deploy cache-buster tests
         run: npm run test:live
