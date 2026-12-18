@@ -184,6 +184,10 @@ jobs:
       - name: Run TargetPanel zhCN patch tests
         run: npm run test:targetpanel
 
+      # 保障：TinyInspect 的中文 TOC 元数据、16001 清单、核心文件与 zhCN.lua 校验幂等
+      - name: Run TinyInspect zhCN & TOC patch tests
+        run: npm run test:tinyinspect
+
       # 保障：线上巡检脚本对 Cloudflare 4 小时边缘缓存做了缓存穿透（否则会把刚部署成功误判成旧版本）
       - name: Run live deploy cache-buster tests
         run: npm run test:live
