@@ -7,6 +7,10 @@
     "version": "v1.79.6",
     "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.79.6/Blackthornes_TS-v1.79.6-forever.zip"
   },
+  "chatscrub": {
+    "version": "v1.3.2",
+    "source": "https://github.com/Sharpened-Banana/ChatScrub/releases/download/v1.3.2/ChatScrub-v1.3.2.zip"
+  },
   "dungeonsforever": {
     "version": "v2.2.74",
     "source": "https://edge.forgecdn.net/files/10468/836/DungeonsForever2.2.74.zip"
@@ -14,10 +18,6 @@
   "fogger": {
     "version": "v3.4.1",
     "source": "https://edge.forgecdn.net/files/10325/820/Fogger-3.4.1.zip"
-  },
-  "forever-chatguard": {
-    "version": "v1.2.2",
-    "source": "https://github.com/DoctorB/forever-chatguard/releases/download/v1.2.2/ForeverChatGuard-v1.2.2.zip"
   },
   "forever-cleanse": {
     "version": "v0.4.1",

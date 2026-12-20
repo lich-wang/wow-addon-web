@@ -32,6 +32,7 @@
     "test:btnames": "node --test scripts/locales/blackthornes-names.test.mjs",
     "test:icehud": "node --test scripts/locales/icehud.test.mjs",
     "test:cleanse": "node --test scripts/locales/foreverCleanse.test.mjs",
+    "test:chatscrub": "node --test scripts/locales/chatscrub.test.mjs",
     "test:targetpanel": "node --test scripts/locales/targetPanel.test.mjs",
     "test:tinyinspect": "node --test scripts/locales/tinyInspect.test.mjs",
     "test:live": "node --test scripts/verify-live-deploy.test.mjs",
