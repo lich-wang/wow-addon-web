@@ -25,9 +25,9 @@ export const PAGES_MAX_FILE_BYTES = 25 * 1024 * 1024;
 export const REQUIRED_ADDON_IDS = [
   'bagnon',
   'blackthornes-tradeskills',
+  'chatscrub',
   'dungeonsforever',
   'fogger',
-  'forever-chatguard',
   'forever-cleanse',
   'forever-mouse-tooltip',
   'icehud',
