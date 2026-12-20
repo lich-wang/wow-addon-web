@@ -211,7 +211,7 @@ export const POPULAR_ADDONS: CuratedAddon[] = [
   {
     id: 'forever-chatguard',
     name: 'Forever ChatGuard (公共频道防刷屏)',
-    description: '专为《魔兽世界：无限服》打造的开源公共频道防刷屏过滤插件！支持按频道精准拦截交易、综合、大喊等频道的重复刷屏喊话、跨频道同步刷屏、单人高频连发与自定义卖货/广告关键词，内置透明可回溯的隔离区窗口与作者白/黑名单，绝不误伤密语/队伍/公会聊天（输入 /fcg config 打开面板），内置完整简体中文。',
+    description: '⚠️ 装好默认不会隐藏消息：首次启动是「观察」模式且未选频道。请先输入 /fcg config 勾选监控频道，再打开「隐藏匹配消息」开关（或输入 /fcg filter）。之后默认只拦截同频道 30 秒内同一作者的完全重复发言；高频连发、自定义关键词与跨频道检测需在面板另行开启。内置可回溯隔离区、作者白/黑名单，不影响密语、队伍、公会聊天，完整简体中文。',
     author: 'DoctorB',
     category: 'QoL',
     icon: 'ShieldAlert',
