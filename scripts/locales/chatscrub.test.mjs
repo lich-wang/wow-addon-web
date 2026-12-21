@@ -74,7 +74,49 @@ function coreFixture() {
     '}',
     '',
     '-- Switches, which a character can keep its own copy of (/scrub char on).',
-    'local SETTINGS = { enabled = true, spamRules = true, repeats = true }',
+    'local SETTINGS = {',
+    '    enabled = true,',
+    '    spamRules = true,',
+    "    rules = {},          -- [rule id] = true/false, overrides the rule's default",
+    '    repeats = true,',
+    '}',
+    '',
+    'local HELP = {',
+    '    "/scrub spam on|off, /scrub on|off, /scrub repeats on|off|<minutes>",',
+    '}',
+    'local commands = {}',
+    'commands.spam = function(rest) toggle("spamRules", rest, "spam rules") end',
+    '',
+    'local function decide(event, msg, author, channelName, guid)',
+    '    local s = cfg()',
+    '    if isSelf(author) then',
+    '        return false',
+    '    end',
+    '    local allowed = Lists.Find(db.allowPlayers, author, time())',
+    '    if not allowed then',
+    '        local where = event == "CHAT_MSG_CHANNEL" and channelName or event',
+    '        return true',
+    '    end',
+    '    return false',
+    'end',
+    '',
+  ].join('\n');
+}
+
+function optionsFixture() {
+  return [
+    'local _, ns = ...',
+    'local L = ns.L',
+    'local function createMain()',
+    '    local s = ns.Settings',
+    '    local spamBox, repeatBox = {}, {}',
+    '    ns.Widgets.spamBox, ns.Widgets.repeatBox = spamBox, repeatBox',
+    '',
+    '    local keywords = listBox(panel,',
+    '        L["Keywords, one per line (not case-sensitive; matches anywhere in the line; * is a wildcard):"],',
+    '        420, 170, joined(function() return ns.GetDB().keywords end), ns.SetKeywords)',
+    '    keywords:SetPoint("TOPLEFT", repeatBox, "BOTTOMLEFT", 0, -14)',
+    'end',
     '',
   ].join('\n');
 }
@@ -84,6 +126,7 @@ async function makeZip() {
   zip.file(`${ADDON_DIR}/${ADDON_DIR}.toc`, tocFixture());
   zip.file(`${ADDON_DIR}/Locales.lua`, localesFixture());
   zip.file(`${ADDON_DIR}/Core.lua`, coreFixture());
+  zip.file(`${ADDON_DIR}/Options.lua`, optionsFixture());
   for (const path of REQUIRED_FILES) {
     if (!zip.file(path)) zip.file(path, `-- ${path}\n`);
   }
@@ -96,8 +139,8 @@ function placeholderSequence(text) {
     .filter(spec => spec !== '%%');
 }
 
-test('zhCN 文案覆盖 57 条界面文案且每条占位符与英文原文一致', () => {
-  assert.equal(Object.keys(ZH_CN_TRANSLATIONS).length, 57);
+test('zhCN 文案覆盖 60 条界面文案且每条占位符与英文原文一致', () => {
+  assert.equal(Object.keys(ZH_CN_TRANSLATIONS).length, 60);
   for (const [source, translated] of Object.entries(ZH_CN_TRANSLATIONS)) {
     assert.ok(translated.trim().length > 0, `空翻译：${source}`);
     assert.deepEqual(
@@ -108,6 +151,7 @@ test('zhCN 文案覆盖 57 条界面文案且每条占位符与英文原文一�
   }
   assert.equal(ZH_CN_TRANSLATIONS['Filter chat'], '过滤聊天');
   assert.equal(ZH_CN_TRANSLATIONS['Hide repeated lines'], '隐藏重复消息');
+  assert.equal(ZH_CN_TRANSLATIONS['Hide level 1 characters'], '屏蔽 1 级小号发言');
 });
 
 test('patchChatScrub 注入 T.zhCN、补齐 TOC 中文元数据并保持 CRLF 与版本号不变', async () => {
@@ -206,7 +250,8 @@ test('中文客户端默认关键词仅在 zhCN/zhTW 下注入，英文客户端
   }
   // 原有 DEFAULTS 字段与默认开关必须保持原样
   assert.match(core, /^    keywords = \{\},$/m);
-  assert.match(core, /^local SETTINGS = \{ enabled = true, spamRules = true, repeats = true \}$/m);
+  assert.match(core, /^    enabled = true,$/m);
+  assert.match(core, /^    repeats = true,$/m);
 
   // 在 fengari 里用 zhCN 与 enUS 分别执行打补丁后的关键词块
   for (const [locale, count] of [
@@ -239,4 +284,85 @@ test('真实上游 Core.lua 的 CRLF 换行保持不混入裸 LF', async () => {
   assert.ok(core.includes('-- zhCN default keywords (added by wow-addon-web)'));
   assert.ok(!/[^\r]\n/.test(core), 'CRLF Core.lua 不应混入裸 LF');
   assert.equal((core.match(/zhCN default keywords/g) || []).length, 1);
+});
+
+test('patchChatScrub 注入「屏蔽 1 级小号发言」开关、过滤分支、选项与 /scrub lowlevel 命令', async () => {
+  const zip = await makeZip();
+  await patchChatScrub(zip);
+  const core = await zip.file(`${ADDON_DIR}/Core.lua`).async('string');
+  const options = await zip.file(`${ADDON_DIR}/Options.lua`).async('string');
+
+  assert.ok(core.includes('    hideLevelOne = true,'));
+  assert.ok(core.includes('local function isLevelOne(guid)'));
+  assert.ok(core.includes('GetPlayerInfoByGUID(guid)'));
+  assert.ok(core.includes('if s.hideLevelOne and isLevelOne(guid) then'));
+  assert.ok(core.includes('db.levelOneHidden = (db.levelOneHidden or 0) + 1'));
+  assert.ok(core.includes('commands.lowlevel ='));
+  assert.ok(core.includes('/scrub lowlevel on|off - hide messages from level 1 characters'));
+
+  assert.ok(options.includes('L["Hide level 1 characters"], repeatBox'));
+  assert.ok(options.includes('function() return s().hideLevelOne end'));
+  assert.ok(options.includes('keywords:SetPoint("TOPLEFT", levelOneBox, "BOTTOMLEFT", 0, -14)'));
+  assert.ok(!options.includes('keywords:SetPoint("TOPLEFT", repeatBox'));
+
+  // 幂等：二次调用不重复插入任何新块
+  const coreOnce = core;
+  const optionsOnce = options;
+  await patchChatScrub(zip);
+  assert.equal(await zip.file(`${ADDON_DIR}/Core.lua`).async('string'), coreOnce);
+  assert.equal(await zip.file(`${ADDON_DIR}/Options.lua`).async('string'), optionsOnce);
+  assert.equal((coreOnce.match(/local function isLevelOne\(guid\)/g) || []).length, 1);
+  assert.equal((coreOnce.match(/commands\.lowlevel =/g) || []).length, 1);
+});
+
+test('isLevelOne 读取 GetPlayerInfoByGUID 第 8 个返回值：1 级为真，其他等级/未知/异常/secret 为假', async () => {
+  const zip = await makeZip();
+  await patchChatScrub(zip);
+  const core = await zip.file(`${ADDON_DIR}/Core.lua`).async('string');
+  const start = core.indexOf('-- 1级小号发言过滤');
+  const end = core.indexOf('local function decide(event', start);
+  assert.ok(start >= 0 && end > start, '找不到注入的 isLevelOne 帮助函数');
+  const helper = core.slice(start, end);
+
+  const L = lauxlib.luaL_newstate();
+  lualib.luaL_openlibs(L);
+  const luaCode = [
+    'GetPlayerInfoByGUID = function(guid)',
+    '    if guid == "Player-1-1" then return "Mage","MAGE","Human","Human",2,"Bob","",1 end',
+    '    if guid == "Player-1-5" then return "Mage","MAGE","Human","Human",2,"Bob","",5 end',
+    '    if guid == "Player-1-boom" then error("boom") end',
+    '    return nil',
+    'end',
+    'issecretvalue = function() return false end',
+    helper,
+    'r_one = isLevelOne("Player-1-1")',
+    'r_five = isLevelOne("Player-1-5")',
+    'r_unknown = isLevelOne("Player-1-unknown")',
+    'r_bad_type = isLevelOne(42)',
+    'r_nil = isLevelOne(nil)',
+    'r_boom = isLevelOne("Player-1-boom")',
+    'issecretvalue = function() return true end',
+    'r_secret = isLevelOne("Player-1-1")',
+    '',
+  ].join('\n');
+  const bytes = to_luastring(luaCode);
+  assert.equal(
+    lauxlib.luaL_loadbuffer(L, bytes, bytes.length, to_luastring('@isLevelOne.lua')),
+    lua.LUA_OK,
+    `Lua 语法错误：${lua.lua_tojsstring(L, -1)}`
+  );
+  assert.equal(lua.lua_pcall(L, 0, 0, 0), lua.LUA_OK, `Lua 执行错误：${lua.lua_tojsstring(L, -1)}`);
+  for (const [name, expected] of [
+    ['r_one', true],
+    ['r_five', false],
+    ['r_unknown', false],
+    ['r_bad_type', false],
+    ['r_nil', false],
+    ['r_boom', false],
+    ['r_secret', false],
+  ]) {
+    lua.lua_getglobal(L, to_luastring(name));
+    assert.equal(lua.lua_toboolean(L, -1), expected, name);
+    lua.lua_pop(L, 1);
+  }
 });
