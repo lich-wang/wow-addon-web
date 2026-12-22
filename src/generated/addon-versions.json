@@ -4,8 +4,8 @@
     "source": "https://edge.forgecdn.net/files/10512/475/Bagnon-12.1.19.zip"
   },
   "blackthornes-tradeskills": {
-    "version": "v1.80.0",
-    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.80.0/Blackthornes_TS-v1.80.0-forever.zip"
+    "version": "v1.81.0",
+    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.81.0/Blackthornes_TS-v1.81.0-forever.zip"
   },
   "chatscrub": {
     "version": "v1.3.2",
@@ -44,8 +44,8 @@
     "source": "/addons/openmap/parts.json"
   },
   "questie-forever": {
-    "version": "v12.21.0 + DB v1.1.16",
-    "source": "https://edge.forgecdn.net/files/10365/101/Questie-v12.21.0.zip + https://github.com/Questie/QuestieDB/releases/download/v1.1.16/QuestieDB-1.1.16-Forever.zip"
+    "version": "v12.22.0 + DB v1.1.16",
+    "source": "https://edge.forgecdn.net/files/10522/541/Questie-v12.22.0.zip + https://github.com/Questie/QuestieDB/releases/download/v1.1.16/QuestieDB-1.1.16-Forever.zip"
   },
   "sbf": {
     "version": "2026.12.01.1",
