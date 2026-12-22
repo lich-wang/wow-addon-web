@@ -48,8 +48,8 @@
     "source": "https://edge.forgecdn.net/files/10522/541/Questie-v12.22.0.zip + https://github.com/Questie/QuestieDB/releases/download/v1.1.16/QuestieDB-1.1.16-Forever.zip"
   },
   "sbf": {
-    "version": "2026.12.01.1",
-    "source": "https://github.com/Goblin-Engineering-Company/SBF/releases/download/2026.12.01.1/SBF-2026.12.01.1.zip"
+    "version": "2026.12.17.1",
+    "source": "https://github.com/Goblin-Engineering-Company/SBF/releases/download/2026.12.17.1/SBF-2026.12.17.1.zip"
   },
   "spellactivationoverlay": {
     "version": "v3.2.5",
