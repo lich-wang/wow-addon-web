@@ -9,7 +9,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
 import { withVersionQuery, normalizeAddonHash } from '../src/services/addonCacheKey.ts';
-import { computeAddonArtifactHash, verifyAddonHosting } from './addon-hosting.js';
+import {
+  computeAddonArtifactHash,
+  normalizeZipEntryDates,
+  verifyAddonHosting,
+} from './addon-hosting.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MANIFEST_PATH = path.join(ROOT, 'src/generated/addon-versions.json');
@@ -82,4 +86,23 @@ test('computeAddonArtifactHash 是 zip 字节的 sha256；verifyAddonHosting 拒
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('normalizeZipEntryDates 固定所有条目时间戳，相同内容两次生成的 ZIP 字节完全一致（hash 可复现）', async () => {
+  const make = async (dateMs) => {
+    const zip = new JSZip();
+    zip.file('Addon/Addon.toc', '## Interface: 16001\n## Version: 1.0.0\n');
+    zip.file('Addon/Core.lua', 'print("hello")\n');
+    for (const entry of Object.values(zip.files)) entry.date = new Date(dateMs);
+    assert.equal(normalizeZipEntryDates(zip), true, '第一次应检测到时间戳被改动');
+    assert.equal(normalizeZipEntryDates(zip), false, '统一后再次调用不应再改');
+    return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 9 } });
+  };
+  const first = await make(Date.UTC(2026, 0, 1, 1, 2, 3));
+  const second = await make(Date.UTC(2026, 5, 10, 4, 5, 6));
+  assert.ok(first.equals(second), '不同构建时刻的 ZIP 字节必须一致');
+  assert.equal(
+    crypto.createHash('sha256').update(first).digest('hex'),
+    crypto.createHash('sha256').update(second).digest('hex')
+  );
 });

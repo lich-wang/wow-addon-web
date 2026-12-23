@@ -7,7 +7,7 @@ import { patchLueur } from './locales/lueur.js';
 import { patchBagnon } from './locales/bagnon.js';
 import { patchQuestie, patchQuestieDB, pruneQuestieDBLocales } from './locales/quests.js';
 import { syncFlavorTocs, validateFlavorTocs } from './bundled-tocs.js';
-import { computeAddonArtifactHash, describeHosting, verifyAddonHosting } from './addon-hosting.js';
+import { computeAddonArtifactHash, describeHosting, normalizeZipEntryDates, verifyAddonHosting } from './addon-hosting.js';
 import { buildChunkManifest, chunkBuffer } from './openmap-chunks.js';
 import { patchForeverMouseTooltip } from './locales/tooltip.js';
 import { patchFogger } from './locales/fogger.js';
@@ -1616,7 +1616,9 @@ async function finalizeBundledTocs(fileNames) {
     if (problems.length > 0) {
       throw new Error(`[TOC] ${name} 清单校验未通过：\n  - ${problems.join('\n  - ')}`);
     }
-    if (synced.length === 0) continue;
+    // 必须放在所有补丁 / syncFlavorTocs 之后：它们新写入的条目同样要固定时间戳。
+    const datesChanged = normalizeZipEntryDates(zip);
+    if (synced.length === 0 && !datesChanged) continue;
 
     const outBuf = await zip.generateAsync({
       type: 'nodebuffer',
@@ -1625,7 +1627,10 @@ async function finalizeBundledTocs(fileNames) {
     });
     fs.writeFileSync(zipPath, outBuf);
     rewritten++;
-    console.log(`[TOC] ${name}: 补齐 flavor 清单 ${synced.join(', ')}`);
+    const notes = [];
+    if (synced.length) notes.push(`补齐 flavor 清单 ${synced.join(', ')}`);
+    if (datesChanged) notes.push('统一 ZIP 条目时间戳');
+    console.log(`[TOC] ${name}: ${notes.join('；')}`);
   }
 
   for (const name of targets) {
@@ -1641,7 +1646,7 @@ async function finalizeBundledTocs(fileNames) {
   }
 
   if (rewritten > 0) {
-    console.log(`[TOC] 已重写 ${rewritten} 个插件包，其余包清单自洽`);
+    console.log(`[TOC] 已重写 ${rewritten} 个插件包，其余包清单与时间戳已规范`);
   }
 }
 
