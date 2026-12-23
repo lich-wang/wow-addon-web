@@ -35,9 +35,9 @@
     "source": "https://github.com/Ninjaskurk/forever-mouse-tooltip/releases/download/v0.2.0/ForeverMouseTooltip-0.2.0.zip"
   },
   "icehud": {
-    "version": "v1.17.36",
-    "hash": "87bdcfb3124083b8babbed9a1ceb6c631ed674be02ba26ef7b4f988250ca8e50",
-    "source": "https://github.com/parnic/ice-hud/releases/download/v1.17.36/IceHUD-v1.17.36.zip"
+    "version": "v1.17.37",
+    "hash": "d713fe579c3b381e34135340eceb106505e6e238b0dfb2031f598a71a20b2a98",
+    "source": "https://github.com/parnic/ice-hud/releases/download/v1.17.37/IceHUD-v1.17.37.zip"
   },
   "layer-anarchy": {
     "version": "v0.2.7",
@@ -55,13 +55,13 @@
     "source": "/addons/openmap/parts.json"
   },
   "questie-forever": {
-    "version": "v12.22.0 + DB v1.0.13",
-    "hash": "c37a3b34b5b0bf134cdaafdea6e53f84674385626d888caae0c007913c53269d",
-    "source": "https://edge.forgecdn.net/files/10522/541/Questie-v12.22.0.zip + https://github.com/Questie/QuestieDB/releases/download/v1.0.13/QuestieDB-1.0.13-Forever.zip"
+    "version": "v12.22.0 + DB v1.1.16",
+    "hash": "04212fdcbbfdfa0b59c3c971d13ff7b0b4a547ce6118546e0543864e2ee8098f",
+    "source": "https://edge.forgecdn.net/files/10522/541/Questie-v12.22.0.zip + https://github.com/Questie/QuestieDB/releases/download/v1.1.16/QuestieDB-1.1.16-Forever.zip"
   },
   "sbf": {
     "version": "2026.12.17.1",
-    "hash": "8d539d3990fff21a997675cf7a4d28c7f5234d7a8913d5275e9f49e308a37bf9",
+    "hash": "993446e2814c52d2e9e649e9ebb05aaa25697550c2dfce8203bff2ab64193795",
     "source": "https://github.com/Goblin-Engineering-Company/SBF/releases/download/2026.12.17.1/SBF-2026.12.17.1.zip"
   },
   "spellactivationoverlay": {
@@ -81,7 +81,7 @@
   },
   "wowf": {
     "version": "v1.2.69 + DB v2026.11.20",
-    "hash": "976f6d69015a886ba8a45fd7a29c70e306ba749e85913bbe787f93f94a9404bd",
+    "hash": "5aa7ea0db34591ce5722f20c0ffa5a5729f736ac6e9652529e64be93bb604378",
     "source": "local-snapshot (DB v2026.11.20)"
   }
 }
