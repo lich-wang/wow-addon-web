@@ -59,6 +59,23 @@ function resolveAddonRelativePath(source) {
 }
 
 /**
+ * 可复现构建：把 ZIP 内所有条目的时间戳统一成固定 UTC 时间（JSZip 写 DOS 时间使用 UTC）。
+ * zip.file(path, content) 会把 date 设为当前时间，同样内容两次构建的字节就会不同，
+ * 最终产物 sha256 也会漂移（下载 URL 的 h= 缓存键要求 hash 与构建时刻无关）。
+ */
+export const FIXED_ZIP_ENTRY_DATE = new Date(Date.UTC(2000, 0, 1, 0, 0, 0));
+export function normalizeZipEntryDates(zip) {
+  let changed = false;
+  for (const entry of Object.values(zip.files)) {
+    if (!entry.date || entry.date.getTime() !== FIXED_ZIP_ENTRY_DATE.getTime()) {
+      entry.date = new Date(FIXED_ZIP_ENTRY_DATE.getTime());
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/**
  * 最终分发产物的 sha256（十六进制）。用于下载 URL 的 h= 缓存键，也供托管校验复算。
  * - openmap 走分片：parts.json 的 sha256 就是分片按顺序拼接后整包的 sha256；
  * - 其余插件是 public/addons/<id>.zip。
