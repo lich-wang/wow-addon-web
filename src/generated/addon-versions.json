@@ -1,70 +1,87 @@
 {
   "bagnon": {
     "version": "v12.1.19",
+    "hash": "2482d30da2d746478e1fc3bd6ca0b01844c4572815cc9b87257cee3de7890b1d",
     "source": "https://edge.forgecdn.net/files/10512/475/Bagnon-12.1.19.zip"
   },
   "blackthornes-tradeskills": {
     "version": "v1.81.0",
+    "hash": "ab27523d778dff64d8dd179dcb7c44908104ada5612f43d3c12d30bd30475a3e",
     "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.81.0/Blackthornes_TS-v1.81.0-forever.zip"
   },
   "chatscrub": {
     "version": "v1.3.2",
+    "hash": "d4ee37bee062c5ec84e0c6e938b1a6e492490760f4a13244e054a7ad10ddaafe",
     "source": "https://github.com/Sharpened-Banana/ChatScrub/releases/download/v1.3.2/ChatScrub-v1.3.2.zip"
   },
   "dungeonsforever": {
     "version": "v2.2.76",
+    "hash": "561e8b881748a424d477fd4d66f7f518c8e1072ac20b7f401728c42839d18a70",
     "source": "https://edge.forgecdn.net/files/10514/319/DungeonsForever2.2.76.zip"
   },
   "fogger": {
     "version": "v3.4.1",
+    "hash": "875330c610eed9fe6c6be9b59b29413ca16ce4f6c2380cc732a3f7530e90864b",
     "source": "https://edge.forgecdn.net/files/10325/820/Fogger-3.4.1.zip"
   },
   "forever-cleanse": {
     "version": "v0.4.1",
+    "hash": "c685e555dcaf8c21e130df80ad8b736e0c1e427441d4285fed258936b66e4951",
     "source": "https://edge.forgecdn.net/files/9877/964/ForeverCleanse.zip"
   },
   "forever-mouse-tooltip": {
     "version": "v0.2.0",
+    "hash": "474a61c8accc1d308adecd4700b10553bb22d6e49aa7709472ac1be8c0c25fed",
     "source": "https://github.com/Ninjaskurk/forever-mouse-tooltip/releases/download/v0.2.0/ForeverMouseTooltip-0.2.0.zip"
   },
   "icehud": {
     "version": "v1.17.36",
+    "hash": "bc96a2cd2211d05e63ee0c75dd05d1416e94d08595274028f7ce22c5ffec248f",
     "source": "https://github.com/parnic/ice-hud/releases/download/v1.17.36/IceHUD-v1.17.36.zip"
   },
   "layer-anarchy": {
     "version": "v0.2.7",
+    "hash": "d9883edc979cdbfc7a03dee9ad69ef09569f93df93946f33537f65115a7e0f25",
     "source": "https://github.com/srhinos/LayerAnarchy/releases/download/v0.2.7/LayerAnarchy-v0.2.7-forever.zip"
   },
   "lueur": {
     "version": "v2.2.1",
+    "hash": "4c454c386703db8d53f3af148cf439f2d1de218db6e900d6b950e4fd388f36e6",
     "source": "https://edge.forgecdn.net/files/10084/248/Lueur-2.2.1.zip"
   },
   "openmap": {
     "version": "v0.8.19.2",
+    "hash": "c92e6148282f5e78794d8a0c396f19d0c2732885e881b68f962d50c4f5a6fe17",
     "source": "/addons/openmap/parts.json"
   },
   "questie-forever": {
     "version": "v12.22.0 + DB v1.1.16",
+    "hash": "1be2854f32d0f5e1c17881782e9f88fb481caa79f44cd4d6ee591b443a8b751b",
     "source": "https://edge.forgecdn.net/files/10522/541/Questie-v12.22.0.zip + https://github.com/Questie/QuestieDB/releases/download/v1.1.16/QuestieDB-1.1.16-Forever.zip"
   },
   "sbf": {
     "version": "2026.12.17.1",
+    "hash": "b034a0e1b5fa4cbbfcf97404a27ee1024da4fe4bf36f58ce6d19eaa56a912299",
     "source": "https://github.com/Goblin-Engineering-Company/SBF/releases/download/2026.12.17.1/SBF-2026.12.17.1.zip"
   },
   "spellactivationoverlay": {
     "version": "v3.2.5",
+    "hash": "38b385e94e62b8dd9547e90f9dc969043e45b2d6900522e1b6de3fb7ca191715",
     "source": "https://github.com/ennvina/spellactivationoverlay/releases/download/v3.2.5/SpellActivationOverlay-3.2.5-universal.zip"
   },
   "target-panel": {
     "version": "v1.0.1-forever-beta",
+    "hash": "89d5bc42321b403f10ffcf2d5e7262ab322cac5b184ba161a2eca871cec72967",
     "source": "https://edge.forgecdn.net/files/9120/766/TargetPanel-1.0.1-forever-beta.zip"
   },
   "tinyinspect": {
     "version": "v1.60.1.111",
+    "hash": "efdb223113502d9e44d033ff74e5d0f486da05aa471c9f8d060d399f3962d86b",
     "source": "https://edge.forgecdn.net/files/10461/737/TinyInspect.zip"
   },
   "wowf": {
     "version": "v1.2.69 + DB v2026.11.20",
+    "hash": "38d601af246452fa9a6da8e3a246ebdcd56215e0cf4ea573d4e5f2421cf80fc4",
     "source": "local-snapshot (DB v2026.11.20)"
   }
 }

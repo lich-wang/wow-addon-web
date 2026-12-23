@@ -8,8 +8,11 @@ import {
   releaseDownloadCache,
 } from './downloadService';
 import bundledAddonVersions from '../generated/addon-versions.json';
+import { normalizeAddonHash, withVersionQuery } from './addonCacheKey';
 
-type BundledVersionManifest = Record<string, { version?: string; source?: string } | undefined>;
+export { withVersionQuery } from './addonCacheKey';
+
+type BundledVersionManifest = Record<string, { version?: string; hash?: string; source?: string } | undefined>;
 
 /**
  * 读取打包脚本 (scripts/fetch-addons.js) 从实际分发产物 TOC 中解析出的版本号，拼接展示用后缀。
@@ -28,6 +31,14 @@ function bundledVersion(id: string, label: string): string {
  */
 function bundledSource(id: string, fallback: string): string {
   return (bundledAddonVersions as BundledVersionManifest)[id]?.source || fallback;
+}
+
+/**
+ * 最终分发产物的 sha256（构建期由 scripts/fetch-addons.js 写入版本清单）。
+ * 用于下载 URL 的 h 缓存键：版本号不变而包内容变了时也能换到新缓存键。
+ */
+function bundledHash(id: string): string | undefined {
+  return normalizeAddonHash((bundledAddonVersions as BundledVersionManifest)[id]?.hash);
 }
 
 export const POPULAR_ADDONS: CuratedAddon[] = [
@@ -282,13 +293,9 @@ export const POPULAR_ADDONS: CuratedAddon[] = [
   },
 ];
 
-/**
- * 为插件下载链接附加版本查询参数，避免浏览器或 CDN 返回旧版本缓存
- */
-export function withVersionQuery(url: string, version: string): string {
-  if (!version) return url;
-  const separator = url.includes('?') ? '&' : '?';
-  return `${url}${separator}v=${encodeURIComponent(version)}`;
+// 版本号之外再挂上最终产物的内容哈希（见 addonCacheKey.ts）：同版本改动也会换缓存键。
+for (const addon of POPULAR_ADDONS) {
+  addon.contentHash = bundledHash(addon.id);
 }
 
 /** 下载阶段在总进度条上占用的百分比区间（解压写盘占用剩余部分） */
@@ -336,7 +343,7 @@ function buildDownloadCandidates(addon: CuratedAddon): string[] {
     if (!allowedOrigins.has(parsed.origin)) {
       throw new Error(`插件 ${addon.name} 的下载源不在本站（${parsed.origin}），已拒绝外部下载`);
     }
-    return [withVersionQuery(parsed.href, addon.latestVersion)];
+    return [withVersionQuery(parsed.href, addon.latestVersion, addon.contentHash)];
   }
 
   if (addon.downloadUrl.startsWith('//')) {
@@ -355,9 +362,11 @@ function buildDownloadCandidates(addon: CuratedAddon): string[] {
     candidates.push(candidateUrl);
   };
   if (pageOrigin) {
-    addCandidate(withVersionQuery(addon.downloadUrl, addon.latestVersion));
+    addCandidate(withVersionQuery(addon.downloadUrl, addon.latestVersion, addon.contentHash));
   }
-  addCandidate(withVersionQuery(`https://${SITE_HOST}${addon.downloadUrl}`, addon.latestVersion));
+  addCandidate(
+    withVersionQuery(`https://${SITE_HOST}${addon.downloadUrl}`, addon.latestVersion, addon.contentHash)
+  );
   return candidates;
 }
 

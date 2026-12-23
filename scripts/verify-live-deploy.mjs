@@ -250,6 +250,7 @@ async function checkAddonZips(manifest) {
   for (const id of ids) {
     const name = `${id}.zip 可下载且完整`;
     const expected = manifest[id]?.version || '';
+    const expectedHash = String(manifest[id]?.hash || '').toLowerCase();
     try {
       // fetchBuf 默认带一次性 nonce 穿透边缘缓存；不能用 ?v=<版本>，见 withCacheBuster 注释。
       const { buf, headers } = await fetchBuf(`${BASE}/addons/${id}.zip`);
@@ -259,11 +260,16 @@ async function checkAddonZips(manifest) {
 
       const info = await inspectZip(buf);
       const versionOk = versionMatches(id, info.versions, expected);
-      const ok = info.missing.length === 0 && versionOk;
+      const actualHash = crypto.createHash('sha256').update(buf).digest('hex');
+      const hashOk = !expectedHash || actualHash === expectedHash;
+      const ok = info.missing.length === 0 && versionOk && hashOk;
 
       let detail = `${(buf.length / 1024 / 1024).toFixed(2)} MiB · ${info.files} 项 · ${info.tocs.length} 个根 TOC`;
       if (expected && !versionOk) {
         detail += ` · 期望 ${expected}，包内 ${info.versions.slice(0, 3).join('/') || '(无)'}`;
+      }
+      if (expectedHash && !hashOk) {
+        detail += ` · sha256 ${actualHash.slice(0, 12)}… ≠ 期望 ${expectedHash.slice(0, 12)}…`;
       }
       if (info.missing.length) detail += ` · 缺文件 ${info.missing.slice(0, 3).join(', ')}`;
       record(name, ok, detail);
@@ -291,6 +297,15 @@ async function checkOpenMapParts(manifest) {
     'openmap parts.json 版本一致',
     versionOk,
     versionOk ? live.version || '(无版本)' : `线上 ${live.version} / 期望 ${expectedEntry.version}`
+  );
+
+  const expectedHash = String(expectedEntry.hash || '').toLowerCase();
+  const liveHash = String(live.sha256 || '').toLowerCase();
+  const hashOk = !expectedHash || expectedHash === liveHash;
+  record(
+    'openmap parts.json 内容哈希一致',
+    hashOk,
+    hashOk ? liveHash.slice(0, 12) + '…' : `线上 ${liveHash.slice(0, 12)}… / 期望 ${expectedHash.slice(0, 12)}…`
   );
 
   const parts = (Array.isArray(live.parts) ? live.parts : Object.values(live.parts || {})).map(String);

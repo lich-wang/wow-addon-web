@@ -240,6 +240,10 @@ jobs:
       - name: Run agent install tests
         run: npm run test:agent
 
+      # 保障：下载 URL 带内容哈希缓存键（同版本改内容也会换键），manifest 哈希存在且与产物一致
+      - name: Run addon cache-key hash tests
+        run: npm run test:cachekey
+
   rust-bridge-check:
     name: Rust 本地助手与桌面桥接校验
     runs-on: windows-latest

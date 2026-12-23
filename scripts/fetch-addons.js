@@ -7,7 +7,7 @@ import { patchLueur } from './locales/lueur.js';
 import { patchBagnon } from './locales/bagnon.js';
 import { patchQuestie, patchQuestieDB, pruneQuestieDBLocales } from './locales/quests.js';
 import { syncFlavorTocs, validateFlavorTocs } from './bundled-tocs.js';
-import { describeHosting, verifyAddonHosting } from './addon-hosting.js';
+import { computeAddonArtifactHash, describeHosting, verifyAddonHosting } from './addon-hosting.js';
 import { buildChunkManifest, chunkBuffer } from './openmap-chunks.js';
 import { patchForeverMouseTooltip } from './locales/tooltip.js';
 import { patchFogger } from './locales/fogger.js';
@@ -305,6 +305,13 @@ function writeBundledVersions() {
     } catch {
       previous = {};
     }
+  }
+  // 内容哈希必须等 finalizeBundledTocs() 跑完再算：取用户最终下载到的字节的 sha256。
+  // 版本号不变而内容变了（本地化补丁等）时，前端下载 URL 的 h= 参数会跟着变，旧缓存自然失效。
+  for (const [id, entry] of Object.entries(bundledVersions)) {
+    const hash = computeAddonArtifactHash(OUTPUT_DIR, id);
+    bundledVersions[id] = { version: entry.version, hash, source: entry.source };
+    console.log(`[Hash] ${id} => ${hash.slice(0, 12)}…`);
   }
   const merged = { ...previous, ...bundledVersions };
   const sorted = Object.fromEntries(Object.keys(merged).sort().map(k => [k, merged[k]]));
