@@ -59,6 +59,28 @@ function resolveAddonRelativePath(source) {
 }
 
 /**
+ * 最终分发产物的 sha256（十六进制）。用于下载 URL 的 h= 缓存键，也供托管校验复算。
+ * - openmap 走分片：parts.json 的 sha256 就是分片按顺序拼接后整包的 sha256；
+ * - 其余插件是 public/addons/<id>.zip。
+ * @param {string} addonsDir public/addons 目录
+ * @param {string} id 插件 id
+ * @returns {string} 64 位小写 sha256
+ */
+export function computeAddonArtifactHash(addonsDir, id) {
+  if (id === 'openmap') {
+    const manifestFile = path.join(addonsDir, 'openmap', 'parts.json');
+    const partsManifest = JSON.parse(fs.readFileSync(manifestFile, 'utf-8'));
+    const sha = String(partsManifest.sha256 || '').toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(sha)) {
+      throw new Error('openmap: parts.json 缺少有效的 sha256，无法计算缓存键');
+    }
+    return sha;
+  }
+  const zipPath = path.join(addonsDir, `${id}.zip`);
+  return crypto.createHash('sha256').update(fs.readFileSync(zipPath)).digest('hex');
+}
+
+/**
  * 校验 OpenMap 分块清单与分块文件。
  *
  * 支持两种清单格式：
@@ -220,6 +242,15 @@ function verifyOpenMapParts(addonsDir, entry, problems) {
     problems.push(`openmap: 分片拼接后的 sha256 与清单不一致（${actual.slice(0, 12)}…）`);
     return null;
   }
+  const declaredHash = String(entry.hash || '').toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(declaredHash)) {
+    problems.push('openmap: 版本清单缺少有效的 hash');
+    return null;
+  }
+  if (declaredHash !== actual) {
+    problems.push(`openmap: 版本清单 hash 与分片拼接结果不一致（${declaredHash.slice(0, 12)}…）`);
+    return null;
+  }
 
   return { id: 'openmap', kind: 'parts', bytes: sum, files: isChunked ? declaredSize.size : parts.length };
 }
@@ -303,6 +334,16 @@ export function verifyAddonHosting(options = {}) {
     }
     if (!hasZipEndRecord(zipPath)) {
       problems.push(`${id}: ${id}.zip 不是有效 ZIP（可能是下载失败写进来的错误页）`);
+      continue;
+    }
+    const actualHash = computeAddonArtifactHash(addonsDir, id);
+    const declaredHash = String(entry.hash || '').toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(declaredHash)) {
+      problems.push(`${id}: 版本清单缺少有效的 hash（${id}.zip 的 sha256 为 ${actualHash}）`);
+      continue;
+    }
+    if (declaredHash !== actualHash) {
+      problems.push(`${id}: 版本清单 hash 与 ${id}.zip 内容不一致（${declaredHash.slice(0, 12)}…）`);
       continue;
     }
     ok.push({ id, kind: 'zip', bytes: stat.size, files: 1 });

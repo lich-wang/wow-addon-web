@@ -36,6 +36,7 @@
     "test:targetpanel": "node --test scripts/locales/targetPanel.test.mjs",
     "test:tinyinspect": "node --test scripts/locales/tinyInspect.test.mjs",
     "test:live": "node --test scripts/verify-live-deploy.test.mjs",
+    "test:cachekey": "node --experimental-strip-types --test scripts/addon-cache-key.test.mjs",
     "test:chunks": "node --test scripts/openmap-chunks.test.mjs",
     "test:zip": "node --experimental-strip-types --test scripts/zip-splitter.test.mjs",
     "test:agent": "node --experimental-strip-types --test scripts/agent-install.test.mjs",

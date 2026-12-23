@@ -34,6 +34,8 @@ export interface CuratedAddon {
   icon: string;
   defaultFolderName: string;
   latestVersion: string;
+  /** 最终分发产物的 sha256（来自版本清单；下载 URL 的 h= 缓存键） */
+  contentHash?: string;
   downloadUrl: string;
   curseSlug?: string;
   githubRepo?: string;
