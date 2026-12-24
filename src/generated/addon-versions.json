@@ -1,13 +1,13 @@
 {
   "bagnon": {
-    "version": "v12.1.19",
-    "hash": "0456ed7b952bea0382182b502d2b56462e8325e2a24982ae8a571f262b652803",
-    "source": "https://edge.forgecdn.net/files/10512/475/Bagnon-12.1.19.zip"
+    "version": "v12.1.20",
+    "hash": "0cbd5d71fed62429387fbbb2cb4b7c93bc019e42cc11fde8149b38d9962b72ed",
+    "source": "https://edge.forgecdn.net/files/10563/345/Bagnon-12.1.20.zip"
   },
   "blackthornes-tradeskills": {
-    "version": "v1.83.0",
-    "hash": "2b97f53ed22a43db79a91ac29a79bb9ac3e9e0bbff6cf97ae7a93a89171ac50a",
-    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.83.0/Blackthornes_TS-v1.83.0-forever.zip"
+    "version": "v1.84.0",
+    "hash": "0d854cfc4e57efefbfae4bce1fcea3143b57af20ac8d8ac86f3188981a8d418b",
+    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.84.0/Blackthornes_TS-v1.84.0-forever.zip"
   },
   "chatscrub": {
     "version": "v1.3.2",
