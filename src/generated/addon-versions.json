@@ -79,6 +79,11 @@
     "hash": "547e9fe05c4dd8fa1e52ee600d195c13dd24b5e0084604ced4a7e7448f0fd4b0",
     "source": "https://edge.forgecdn.net/files/10461/737/TinyInspect.zip"
   },
+  "tomtom": {
+    "version": "v4.5.0-release",
+    "hash": "c8036469e74a538cf7a9c7ad8950506f93c78bc270b44a2b165b8bfa1d605ccc",
+    "source": "https://edge.forgecdn.net/files/9964/66/TomTom-v4.5.0-release.zip"
+  },
   "wowf": {
     "version": "v1.2.69 + DB v2026.11.20",
     "hash": "5aa7ea0db34591ce5722f20c0ffa5a5729f736ac6e9652529e64be93bb604378",

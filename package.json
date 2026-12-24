@@ -35,6 +35,7 @@
     "test:chatscrub": "node --test scripts/locales/chatscrub.test.mjs",
     "test:targetpanel": "node --test scripts/locales/targetPanel.test.mjs",
     "test:tinyinspect": "node --test scripts/locales/tinyInspect.test.mjs",
+    "test:tomtom": "node --test scripts/locales/tomtom.test.mjs",
     "test:live": "node --test scripts/verify-live-deploy.test.mjs",
     "test:cachekey": "node --experimental-strip-types --test scripts/addon-cache-key.test.mjs",
     "test:chunks": "node --test scripts/openmap-chunks.test.mjs",
