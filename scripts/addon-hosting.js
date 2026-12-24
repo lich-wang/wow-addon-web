@@ -39,6 +39,7 @@ export const REQUIRED_ADDON_IDS = [
   'spellactivationoverlay',
   'target-panel',
   'tinyinspect',
+  'tomtom',
   'wowf',
 ];
 

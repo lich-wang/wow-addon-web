@@ -192,6 +192,10 @@ jobs:
       - name: Run TinyInspect zhCN & TOC patch tests
         run: npm run test:tinyinspect
 
+      # 保障：TomTom 的简中词条补全、错译修正、斜杠保留键保护、Lua 语法与 TOC 补丁幂等
+      - name: Run TomTom zhCN & TOC patch tests
+        run: npm run test:tomtom
+
       # 保障：线上巡检脚本对 Cloudflare 4 小时边缘缓存做了缓存穿透（否则会把刚部署成功误判成旧版本）
       - name: Run live deploy cache-buster tests
         run: npm run test:live
