@@ -5,9 +5,9 @@
     "source": "https://edge.forgecdn.net/files/10563/345/Bagnon-12.1.20.zip"
   },
   "blackthornes-tradeskills": {
-    "version": "v1.85.0",
-    "hash": "61afca918e8ec2f26c25c7a8f8aca62eb1dcb3c0b095c08727cde967dd8661d2",
-    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.85.0/Blackthornes_TS-v1.85.0-forever.zip"
+    "version": "v1.86.0",
+    "hash": "a54e382849db5bdd904e884e25dd8a1650569f15f880c90e2ac974e4649febd1",
+    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.86.0/Blackthornes_TS-v1.86.0-forever.zip"
   },
   "chatscrub": {
     "version": "v1.3.2",
@@ -45,9 +45,9 @@
     "source": "https://github.com/srhinos/LayerAnarchy/releases/download/v0.2.8/LayerAnarchy-v0.2.8-forever.zip"
   },
   "lueur": {
-    "version": "v2.2.1",
-    "hash": "6741998a43494480613263cc90ea0ef71de3f548842a5c8b4b79bacee935ace7",
-    "source": "https://edge.forgecdn.net/files/10084/248/Lueur-2.2.1.zip"
+    "version": "v2.3.0",
+    "hash": "239c7ddc5670e1c091222a6f3244271de84868c813c4cee4bec69344dfe95f3e",
+    "source": "https://edge.forgecdn.net/files/10632/347/Lueur-2.3.0.zip"
   },
   "openmap": {
     "version": "v0.8.19.2",
