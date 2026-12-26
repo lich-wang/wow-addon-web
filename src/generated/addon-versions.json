@@ -15,9 +15,9 @@
     "source": "https://github.com/Sharpened-Banana/ChatScrub/releases/download/v1.3.2/ChatScrub-v1.3.2.zip"
   },
   "dungeonsforever": {
-    "version": "v2.2.83",
-    "hash": "1e20b1f0bca155abb7a30802abc5eb7e19c4345e2bf702e82d33111c7280bf57",
-    "source": "https://edge.forgecdn.net/files/10598/253/DungeonsForever2.2.83.zip"
+    "version": "v2.2.85",
+    "hash": "4f61cffc303e90fe9d58adcacfaa5b4b5e37b05ae5fd473a437fe9bb6a3a85fd",
+    "source": "https://edge.forgecdn.net/files/10626/299/DungeonsForever2.2.85.zip"
   },
   "fogger": {
     "version": "v3.4.1",
@@ -40,9 +40,9 @@
     "source": "https://github.com/parnic/ice-hud/releases/download/v1.17.37/IceHUD-v1.17.37.zip"
   },
   "layer-anarchy": {
-    "version": "v0.2.7",
-    "hash": "7932d27a5e7929631ba34fa81e577cc88dedd06037851a56d91201aafbf1ef6a",
-    "source": "https://github.com/srhinos/LayerAnarchy/releases/download/v0.2.7/LayerAnarchy-v0.2.7-forever.zip"
+    "version": "v0.2.8",
+    "hash": "960777b548a93f32cf1808dfe8364de4a1df39bc01e8c5154c27acfbee75bd28",
+    "source": "https://github.com/srhinos/LayerAnarchy/releases/download/v0.2.8/LayerAnarchy-v0.2.8-forever.zip"
   },
   "lueur": {
     "version": "v2.2.1",
