@@ -196,6 +196,10 @@ jobs:
       - name: Run TomTom zhCN & TOC patch tests
         run: npm run test:tomtom
 
+      # 保障：BigWigs / DBM / Details! / ThreatClassic2 的 Forever 精简目录、16001 声明与官方简体中文资源校验
+      - name: Run Forever raid addon pack tests
+        run: npm run test:raid
+
       # 保障：线上巡检脚本对 Cloudflare 4 小时边缘缓存做了缓存穿透（否则会把刚部署成功误判成旧版本）
       - name: Run live deploy cache-buster tests
         run: npm run test:live

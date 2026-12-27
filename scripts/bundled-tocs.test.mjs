@@ -289,3 +289,43 @@ test('目录名以 _Forever 结尾时，真正带 flavor 后缀的清单仍能�
   assert.ok(forever.equals(camelot));
   assert.deepEqual(await validateFlavorTocs(zip), []);
 });
+
+test('官方多版本 TOC 的加载条件后缀与 [Game]/[TextLocale] 占位符按实际文件校验', async () => {
+  const zip = new JSZip();
+  zip.file(
+    'BigWigs/BigWigs.toc',
+    [
+      '## Interface: 16001',
+      '## Version: v1.0.0',
+      'Init_[Game].lua',
+      'Libs\\LibKeystone.lua [AllowLoadGameType standard]',
+      '!Locales\\[TextLocale].lua [AllowLoadTextLocale zhCN]',
+      '',
+    ].join('\n')
+  );
+  zip.file('BigWigs/Init_Camelot.lua', '-- forever init');
+  zip.file('BigWigs/Libs/LibKeystone.lua', '-- library');
+  zip.file('BigWigs/!Locales/zhCN.lua', '-- 简体中文');
+
+  assert.deepEqual(await validateFlavorTocs(zip), []);
+});
+
+test('带加载条件的条目仍校验文件存在，占位符没有任何匹配文件时报告缺失', async () => {
+  const zip = new JSZip();
+  zip.file(
+    'BigWigs/BigWigs.toc',
+    [
+      '## Interface: 16001',
+      '## Version: v1.0.0',
+      'Init_[Game].lua',
+      'Libs\\Missing.lua [AllowLoadGameType standard]',
+      '',
+    ].join('\n')
+  );
+  zip.file('BigWigs/Locales/zhCN.lua', '-- 没有匹配 Init_[Game].lua 的入口');
+
+  const problems = await validateFlavorTocs(zip);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /Init_\[Game\]\.lua/);
+  assert.match(problems[0], /Libs\/Missing\.lua/);
+});

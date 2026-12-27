@@ -4,6 +4,11 @@
     "hash": "0cbd5d71fed62429387fbbb2cb4b7c93bc019e42cc11fde8149b38d9962b72ed",
     "source": "https://edge.forgecdn.net/files/10563/345/Bagnon-12.1.20.zip"
   },
+  "bigwigs": {
+    "version": "v433 + Forever v12.1.19",
+    "hash": "ea693b4431d5a21cd36600345a4648abc9ba48370fb4d0d959b4162955b363f6",
+    "source": "https://github.com/BigWigsMods/BigWigs/releases/download/v433/BigWigs-v433.zip + https://github.com/BigWigsMods/BigWigs_Forever/releases/download/v12.1.19/BigWigs_Forever-v12.1.19-forever.zip"
+  },
   "blackthornes-tradeskills": {
     "version": "v1.86.0",
     "hash": "a54e382849db5bdd904e884e25dd8a1650569f15f880c90e2ac974e4649febd1",
@@ -13,6 +18,16 @@
     "version": "v1.3.2",
     "hash": "b64ddd73eeb9ccad8223c8cd931c2abf29e375a75c6e84e874a784e2029e96d2",
     "source": "https://github.com/Sharpened-Banana/ChatScrub/releases/download/v1.3.2/ChatScrub-v1.3.2.zip"
+  },
+  "dbm": {
+    "version": "v12.1.30 + Forever r847",
+    "hash": "30273bc4aa4714c57763e335f0bb197dfdcfe45f64c79fc5d65815ac3839d5b8",
+    "source": "https://github.com/DeadlyBossMods/DeadlyBossMods/releases/download/12.1.30/DBM-Core-12.1.30.zip + https://github.com/DeadlyBossMods/DBM-Vanilla/releases/download/r847/DBM-Vanilla_Forever-r847.zip"
+  },
+  "details": {
+    "version": "Details.20261210.15472.172",
+    "hash": "f98edd180966d2e929c097380512e0274a5d612d730a8d764a3f896ed96fb744",
+    "source": "https://edge.forgecdn.net/files/10187/926/Details-Details.20261210.15472.172.zip"
   },
   "dungeonsforever": {
     "version": "v2.2.86",
@@ -73,6 +88,11 @@
     "version": "v1.0.1-forever-beta",
     "hash": "8c586012c9ceb7d85e9e1dc08424f54155e1d09b7ce1d67eb5befdb226b3c4c3",
     "source": "https://edge.forgecdn.net/files/9120/766/TargetPanel-1.0.1-forever-beta.zip"
+  },
+  "threatclassic2": {
+    "version": "v2.80",
+    "hash": "6c9b4db38491afa10a748b93866620ac92e5089b1c5ec065f408c32af8a19bf6",
+    "source": "https://github.com/dfherr/ThreatClassic2/releases/download/2.80/ThreatClassic2-2.80-forever.zip"
   },
   "tinyinspect": {
     "version": "v1.60.1.112",
