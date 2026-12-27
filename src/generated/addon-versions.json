@@ -5,7 +5,7 @@
     "source": "https://edge.forgecdn.net/files/10563/345/Bagnon-12.1.20.zip"
   },
   "bigwigs": {
-    "version": "v433 + Forever v12.1.19",
+    "version": "v433",
     "hash": "ea693b4431d5a21cd36600345a4648abc9ba48370fb4d0d959b4162955b363f6",
     "source": "https://github.com/BigWigsMods/BigWigs/releases/download/v433/BigWigs-v433.zip + https://github.com/BigWigsMods/BigWigs_Forever/releases/download/v12.1.19/BigWigs_Forever-v12.1.19-forever.zip"
   },
@@ -20,7 +20,7 @@
     "source": "https://github.com/Sharpened-Banana/ChatScrub/releases/download/v1.3.2/ChatScrub-v1.3.2.zip"
   },
   "dbm": {
-    "version": "v12.1.30 + Forever r847",
+    "version": "v12.1.30",
     "hash": "30273bc4aa4714c57763e335f0bb197dfdcfe45f64c79fc5d65815ac3839d5b8",
     "source": "https://github.com/DeadlyBossMods/DeadlyBossMods/releases/download/12.1.30/DBM-Core-12.1.30.zip + https://github.com/DeadlyBossMods/DBM-Vanilla/releases/download/r847/DBM-Vanilla_Forever-r847.zip"
   },

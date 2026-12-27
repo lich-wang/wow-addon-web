@@ -1715,14 +1715,15 @@ async function processBigWigs() {
   const outBuf = await generateBundledZip(pack);
   fs.writeFileSync(path.join(OUTPUT_DIR, 'bigwigs.zip'), outBuf);
   const coreVersion = await readTocVersion(pack, 'BigWigs/BigWigs.toc');
+  // 版本清单/更新检测只认实际主 TOC 的版本；Forever 模块版本仅用于日志，避免与线上校验契约不一致
   const foreverVersion = await readTocVersion(pack, 'BigWigs_Forever/BigWigs_Forever.toc');
   recordBundledVersion(
     'bigwigs',
-    `${coreVersion} + Forever ${foreverVersion}`,
+    coreVersion,
     `${coreBuf.sourceUrl || coreUrl} + ${foreverBuf.sourceUrl || foreverUrl}`
   );
   console.log(
-    `[BigWigs] 核心 ${coreStats.files} 个文件 + Forever 模块 ${foreverStats.files} 个文件（跳过正式服模块 ${coreStats.skipped} 个文件）`
+    `[BigWigs] ${coreVersion} + Forever ${foreverVersion}：核心 ${coreStats.files} 个文件 + Forever 模块 ${foreverStats.files} 个文件（跳过正式服模块 ${coreStats.skipped} 个文件）`
   );
   console.log(`[✓] bigwigs.zip generated (${(outBuf.length / (1024 * 1024)).toFixed(2)} MB)`);
 }
@@ -1758,11 +1759,11 @@ async function processDBM() {
   const vanillaVersion = await readTocVersion(pack, 'DBM-Raids-Forever/DBM-Raids-Forever.toc');
   recordBundledVersion(
     'dbm',
-    `${coreVersion} + Forever ${vanillaVersion}`,
+    coreVersion,
     `${coreBuf.sourceUrl || coreUrl} + ${vanillaBuf.sourceUrl || vanillaUrl}`
   );
   console.log(
-    `[DBM] 核心 ${coreStats.files} 个文件 + Forever 模块 ${vanillaStats.files} 个文件（跳过正式服模块 ${coreStats.skipped} 个文件）`
+    `[DBM] ${coreVersion} + Forever ${vanillaVersion}：核心 ${coreStats.files} 个文件 + Forever 模块 ${vanillaStats.files} 个文件（跳过正式服模块 ${coreStats.skipped} 个文件）`
   );
   console.log(`[✓] dbm.zip generated (${(outBuf.length / (1024 * 1024)).toFixed(2)} MB)`);
 }
