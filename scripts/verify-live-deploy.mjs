@@ -132,9 +132,14 @@ async function fetchBuf(url, opts = {}) {
 
 const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 
-/** 版本归一化：去 v 前缀、去「+ DB …」与尾部括号说明 */
-function normalizeVersion(value) {
+/**
+ * 版本归一化：去显示用 `#`/`v` 前缀、去「+ DB …」与尾部括号说明。
+ * 部分 CurseForge 包（如 Details!）的 TOC 写作 `#Details.…`，`#` 只是显示前缀，不属于版本号。
+ */
+export function normalizeVersion(value) {
   return String(value ?? '')
+    .trim()
+    .replace(/^#/, '')
     .replace(/^v/i, '')
     .replace(/\s*\+\s*DB.*$/i, '')
     .replace(/\s*\(.*\)$/, '')
@@ -147,7 +152,7 @@ function normalizeVersion(value) {
  * 仓库里提交的清单天生会滞后一两个提交。所以对 wowf 只要求：
  * 形如 v1.2.<n>、DB 段一致，不要求 <n> 完全相等。
  */
-function versionMatches(id, actualVersions, expected) {
+export function versionMatches(id, actualVersions, expected) {
   if (!expected) return true;
   const actual = Array.isArray(actualVersions) ? actualVersions : [actualVersions];
   if (actual.some((v) => normalizeVersion(v) === normalizeVersion(expected))) return true;
@@ -168,17 +173,34 @@ function versionMatches(id, actualVersions, expected) {
  * - 只用「插件根目录的 TOC」（路径 ≤ 2 段）做这项检查：`Addon/libs/xxx/xxx.toc`
  *   这类内嵌库的 TOC 用的是相对自身父目录的路径（如 `LibStub-1.0\LibStub.lua`），
  *   拿它跟 ZIP 全路径比一定会假阳性，而它们并不是本站分发的入口。
- * - 支持 `..\` 上跳，Bagnon_Config 就引用了 `..\Bagnon\src\config.lua`。
+ * - 支持 `..\` 上跳，Bagnon_Config 就引用了 `..\Bagnon\src\config.lua`；
+ * - 官方多版本插件（BigWigs / DBM）的条目尾部可能带 `[AllowLoadGameType …]` 加载条件，
+ *   路径里也可能有 `Init_[Game].lua`、`[TextLocale].lua` 这类按环境展开的占位符：
+ *   条件先剥离；占位符必须至少匹配包内一个真实文件，普通条目仍按精确路径校验。
  */
-async function declaredFilesMissing(zip, names, tocName, tocText) {
+export async function declaredFilesMissing(zip, names, tocName, tocText) {
   const declared = tocText
     .split(/\r?\n/)
     .map((l) => l.trim())
+    .map((l) => l.replace(/(?:\s*\[[^\]]+\])+\s*$/, '').trim())
     .filter((l) => l && !l.startsWith('#') && l.toLowerCase().endsWith('.lua'));
   if (declared.length === 0) return [];
 
   const lower = new Set(names.map((n) => n.toLowerCase()));
   const baseDir = tocName.includes('/') ? tocName.slice(0, tocName.lastIndexOf('/')) : '';
+  const existsInZip = (ref) => {
+    if (!/\[[A-Za-z][A-Za-z0-9_]*\]/.test(ref)) return lower.has(ref.toLowerCase());
+    const pattern = ref
+      .split(/(\[[A-Za-z][A-Za-z0-9_]*\])/)
+      .map((part) =>
+        /^\[[A-Za-z][A-Za-z0-9_]*\]$/.test(part)
+          ? '[^/]+'
+          : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      )
+      .join('');
+    const matcher = new RegExp(`^${pattern}$`, 'i');
+    return names.some((name) => matcher.test(name));
+  };
 
   return declared.filter((rel) => {
     const posix = rel.replace(/\\/g, '/');
@@ -186,7 +208,7 @@ async function declaredFilesMissing(zip, names, tocName, tocText) {
       ? posix.slice(1)
       : path.posix.normalize(path.posix.join(baseDir, posix));
     // 同一个同名字符串也可能直接出现在包的其它位置，两种都认
-    return !lower.has(resolved.toLowerCase()) && !lower.has(posix.toLowerCase());
+    return !existsInZip(resolved) && !existsInZip(posix);
   });
 }
 

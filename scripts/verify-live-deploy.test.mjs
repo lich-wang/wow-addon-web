@@ -11,7 +11,14 @@
 // URL 下载 4 小时内都是旧包（缓存投毒）。巡检只能用一次性 nonce，绝不能污染用户缓存键。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { withCacheBuster, nextCacheToken } from './verify-live-deploy.mjs';
+import JSZip from 'jszip';
+import {
+  declaredFilesMissing,
+  nextCacheToken,
+  normalizeVersion,
+  versionMatches,
+  withCacheBuster,
+} from './verify-live-deploy.mjs';
 
 test('穿透参数是 cb=，绝不使用前端下载用的 v=', () => {
   const url = withCacheBuster('https://wow.lich.tech/addons/icehud.zip');
@@ -48,4 +55,55 @@ test('token 单调递增，便于区分同一次运行内的多次重试', () =>
 test('base 路径也能穿透（首页等无扩展名资源）', () => {
   const url = withCacheBuster('https://wow.lich.tech/');
   assert.match(url, /^https:\/\/wow\.lich\.tech\/\?cb=/);
+});
+
+test('版本归一化剥离 Details! 的 # 显示前缀，与清单中的规范版本相等', () => {
+  assert.equal(normalizeVersion('#Details.20261210.15472.172'), 'details.20261210.15472.172');
+  assert.equal(
+    versionMatches('details', ['#Details.20261210.15472.172', '11509'], 'Details.20261210.15472.172'),
+    true
+  );
+  assert.equal(versionMatches('details', ['#Details.20261208.15471.172'], 'Details.20261210.15472.172'), false);
+});
+
+test('BigWigs/DBM 清单版本使用实际主 TOC 版本即可通过线上校验', () => {
+  assert.equal(versionMatches('bigwigs', ['v433', 'v433', 'v12.1.19'], 'v433'), true);
+  assert.equal(versionMatches('dbm', ['12.1.30', '12.1.30', 'r847'], 'v12.1.30'), true);
+  assert.equal(versionMatches('bigwigs', ['v432', 'v432'], 'v433'), false);
+});
+
+test('官方多版本 TOC：剥离加载条件，[Game]/[TextLocale] 占位符须匹配真实文件', async () => {
+  const zip = new JSZip();
+  zip.file('BigWigs/Init_Camelot.lua', '-- init');
+  zip.file('BigWigs/Libs/LibKeystone.lua', '-- lib');
+  zip.file('BigWigs/Locales/zhCN.lua', '-- locale');
+  zip.file('BigWigs/!Locales/zhCN.lua', '-- locale');
+  const names = Object.keys(zip.files);
+  const toc = [
+    '## Interface: 16001',
+    'Init_[Game].lua',
+    'Libs\\LibKeystone.lua [AllowLoadGameType standard]',
+    'Locales\\[TextLocale].lua',
+    '!Locales\\[TextLocale].lua [AllowLoadTextLocale zhCN]',
+    'Missing.lua [AllowLoadGameType standard]',
+    'Libs\\AlsoMissing.lua',
+    '# 注释行不参与',
+    '',
+  ].join('\n');
+
+  const missing = await declaredFilesMissing(zip, names, 'BigWigs/BigWigs.toc', toc);
+  assert.deepEqual(missing, ['Missing.lua', 'Libs\\AlsoMissing.lua']);
+});
+
+test('动态占位符没有任何真实文件可匹配时线上校验仍报缺失', async () => {
+  const zip = new JSZip();
+  zip.file('BigWigs/Readme.txt', 'no init files');
+  const names = Object.keys(zip.files);
+  const missing = await declaredFilesMissing(
+    zip,
+    names,
+    'BigWigs/BigWigs.toc',
+    '## Interface: 16001\nInit_[Game].lua\n!Locales\\[TextLocale].lua [AllowLoadTextLocale zhCN]\n'
+  );
+  assert.deepEqual(missing, ['Init_[Game].lua', '!Locales\\[TextLocale].lua']);
 });
