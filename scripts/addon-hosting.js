@@ -24,8 +24,11 @@ export const PAGES_MAX_FILE_BYTES = 25 * 1024 * 1024;
  */
 export const REQUIRED_ADDON_IDS = [
   'bagnon',
+  'bigwigs',
   'blackthornes-tradeskills',
   'chatscrub',
+  'dbm',
+  'details',
   'dungeonsforever',
   'fogger',
   'forever-cleanse',
@@ -38,6 +41,7 @@ export const REQUIRED_ADDON_IDS = [
   'sbf',
   'spellactivationoverlay',
   'target-panel',
+  'threatclassic2',
   'tinyinspect',
   'tomtom',
   'wowf',

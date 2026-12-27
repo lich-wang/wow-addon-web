@@ -4,10 +4,13 @@ import {
   CheckCircle2,
   ExternalLink,
   Sword,
+  Swords,
   Sparkles,
   Skull,
   ShieldAlert,
   BadgePercent,
+  BarChart3,
+  Activity,
   Compass,
   LayoutGrid,
   Clock,
@@ -45,10 +48,13 @@ interface AddonMarketProps {
 
 const iconMap: Record<string, React.ReactNode> = {
   Sword: <Sword className="w-5 h-5" />,
+  Swords: <Swords className="w-5 h-5" />,
   Sparkles: <Sparkles className="w-5 h-5" />,
   Skull: <Skull className="w-5 h-5" />,
   ShieldAlert: <ShieldAlert className="w-5 h-5" />,
   BadgePercent: <BadgePercent className="w-5 h-5" />,
+  BarChart3: <BarChart3 className="w-5 h-5" />,
+  Activity: <Activity className="w-5 h-5" />,
   Compass: <Compass className="w-5 h-5" />,
   LayoutGrid: <LayoutGrid className="w-5 h-5" />,
   Clock: <Clock className="w-5 h-5" />,
@@ -102,7 +108,7 @@ export const AddonMarket: React.FC<AddonMarketProps> = ({
       { id: 'forever', label: '🔥 无限服推荐', highlight: true },
       { id: 'all', label: '全部插件', highlight: false },
       { id: 'Combat', label: '战斗统计', highlight: false },
-      { id: 'Raid', label: '副本首领', highlight: false },
+      { id: 'Raid', label: '打副本', highlight: false },
       { id: 'UI', label: '界面血条', highlight: false },
       { id: 'QoL', label: '便捷辅助', highlight: false },
       { id: 'Trade', label: '商业拍卖', highlight: false },
@@ -169,7 +175,7 @@ export const AddonMarket: React.FC<AddonMarketProps> = ({
                 已进入【魔兽世界：无限服 (WoW Forever)】优先匹配模式
               </h4>
               <p className="text-xs text-slate-300 mt-0.5">
-                已为您置顶筛选单键钓鱼、商业制造拍卖、副本掉落手册与背包整合等全汉化核心插件。
+                已为您置顶筛选单键钓鱼、商业制造拍卖、首领警报、伤害与仇恨统计、副本手册与背包整合等全汉化核心插件。
               </p>
             </div>
           </div>

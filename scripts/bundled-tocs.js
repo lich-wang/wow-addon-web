@@ -180,8 +180,11 @@ export async function syncFlavorTocs(zip) {
 function tocEntries(tocText) {
   const entries = [];
   for (const rawLine of tocText.split(/\r?\n/)) {
-    const line = rawLine.replace(/^\uFEFF/, '').trim();
+    let line = rawLine.replace(/^\uFEFF/, '').trim();
     if (!line || line.startsWith('#') || line.startsWith(';')) continue;
+    // 官方多版本插件（如 BigWigs / DBM）会在条目末尾附带 [AllowLoadGameType ...] 等加载条件；
+    // 条件不改变「引用的文件必须存在」，先剥掉尾部条件再校验文件名。
+    line = line.replace(/(?:\s*\[[^\]]+\])+\s*$/, '').trim();
     if (!/\.(lua|xml)$/i.test(line)) continue;
     entries.push(line.replace(/\\/g, '/').replace(/^\.\//, ''));
   }
@@ -200,6 +203,32 @@ function resolveTocEntry(addonDir, rel) {
 }
 
 /**
+ * 判断 TOC 引用的文件是否在包内。
+ * 官方多版本包会用 `Init_[Game].lua`、`[TextLocale].lua` 这类占位符由客户端/打包器按环境展开，
+ * 包内必须至少存在一个匹配该模式的真实文件；不含占位符的普通条目仍按精确路径（忽略大小写）校验。
+ * @param {string} addonDir 插件根目录名
+ * @param {string} rel TOC 中的相对路径
+ * @param {Set<string>} allEntries 包内全部条目的小写集合
+ * @returns {boolean}
+ */
+function tocEntryExists(addonDir, rel, allEntries) {
+  const resolved = resolveTocEntry(addonDir, rel);
+  if (!/\[[A-Za-z][A-Za-z0-9_]*\]/.test(resolved)) {
+    return allEntries.has(resolved.toLowerCase());
+  }
+  const pattern = resolved
+    .split(/(\[[A-Za-z][A-Za-z0-9_]*\])/)
+    .map((part) =>
+      /^\[[A-Za-z][A-Za-z0-9_]*\]$/.test(part)
+        ? '[^/]+'
+        : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    )
+    .join('');
+  const matcher = new RegExp(`^${pattern}$`, 'i');
+  return [...allEntries].some((entry) => matcher.test(entry));
+}
+
+/**
  * 校验插件包的 flavor 清单是否自洽
  * @param {import('jszip')} zip
  * @returns {Promise<string[]>} 问题描述，空数组表示通过
@@ -211,10 +240,7 @@ export async function validateFlavorTocs(zip) {
 
   for (const toc of tocs) {
     const text = await zip.file(toc.path).async('string');
-    const missing = tocEntries(text).filter(rel => {
-      const resolved = resolveTocEntry(toc.dir, rel);
-      return !allEntries.has(resolved.toLowerCase());
-    });
+    const missing = tocEntries(text).filter(rel => !tocEntryExists(toc.dir, rel, allEntries));
     if (missing.length > 0) {
       problems.push(`${toc.path} 引用了包内不存在的文件：${missing.slice(0, 5).join(', ')}${missing.length > 5 ? ` 等 ${missing.length} 个` : ''}`);
     }

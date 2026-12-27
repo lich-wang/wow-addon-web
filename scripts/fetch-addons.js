@@ -18,6 +18,14 @@ import { patchTargetPanel } from './locales/targetPanel.js';
 import { patchTinyInspect } from './locales/tinyInspect.js';
 import { patchTomTom } from './locales/tomtom.js';
 import {
+  BIGWIGS_CORE_FOLDERS,
+  BIGWIGS_FOREVER_FOLDERS,
+  DBM_CORE_FOLDERS,
+  DBM_FOREVER_FOLDERS,
+  copyZipFolders,
+  validateRaidAddonPack,
+} from './raid-addons.js';
+import {
   applyTextPatches,
   btDisplayPatches,
   installNamesModule,
@@ -271,7 +279,8 @@ async function readTocVersion(zip, tocPath) {
  */
 function normalizeVersion(version) {
   // 去掉 TOC 中追加的中文说明后缀（如 "(Forever 全汉化版)"），说明文字由前端 catalog 统一拼接
-  const v = version.replace(/\s*[(（].*?[)）]\s*$/, '').trim();
+  // 与部分 CurseForge 包（如 Details!）在 Version 字段前的 `#` 前缀，该前缀仅表示「显示用版本」。
+  const v = version.replace(/^#/, '').replace(/\s*[(（].*?[)）]\s*$/, '').trim();
   if (/^\d{4}\.\d{1,2}\.\d{1,2}/.test(v)) return v;
   return /^\d/.test(v) ? `v${v}` : v;
 }
@@ -1635,6 +1644,190 @@ async function processTomTom() {
   console.log(`[✓] tomtom.zip generated (${(outBuf.length / (1024 * 1024)).toFixed(2)} MB)`);
 }
 
+// ---------------------------------------------------------------------------
+// 19-22. 打副本核心插件（首领警报 / 伤害统计 / 仇恨监视，官方 Forever 适配）
+// ---------------------------------------------------------------------------
+
+/**
+ * 解析最新 GitHub Release 资产地址；API 不可用时退回固定发布地址。
+ * @param {string} repo
+ * @param {(name: string) => boolean} assetMatch
+ * @param {string} fallbackUrl
+ * @returns {Promise<string>}
+ */
+async function resolveGitHubReleaseAsset(repo, assetMatch, fallbackUrl) {
+  const latest = await getLatestGitHubRelease(repo, assetMatch);
+  return latest?.url || fallbackUrl;
+}
+
+/**
+ * 从原始上游字节加载 ZIP 并校验 CRC，损坏包不参与合并。
+ * @param {Buffer} rawBuf
+ * @param {string} label
+ * @returns {Promise<JSZip>}
+ */
+async function loadUpstreamZip(rawBuf, label) {
+  try {
+    return await JSZip.loadAsync(rawBuf, { checkCRC32: true });
+  } catch (err) {
+    throw new Error(`${label} 上游包不是有效的 ZIP：${err.message}`);
+  }
+}
+
+/**
+ * 写出按固定压缩参数生成的最终插件包。
+ * @param {JSZip} zip
+ * @returns {Promise<Buffer>}
+ */
+async function generateBundledZip(zip) {
+  return zip.generateAsync({
+    type: 'nodebuffer',
+    compression: 'DEFLATE',
+    compressionOptions: { level: 9 },
+  });
+}
+
+// 19. BigWigs：主程序 + 官方 BigWigs_Forever 首领模块
+async function processBigWigs() {
+  const coreUrl = await resolveGitHubReleaseAsset(
+    'BigWigsMods/BigWigs',
+    name => /^BigWigs-v[\d.]+\.zip$/i.test(name),
+    'https://github.com/BigWigsMods/BigWigs/releases/download/v433/BigWigs-v433.zip'
+  );
+  const foreverUrl = await resolveGitHubReleaseAsset(
+    'BigWigsMods/BigWigs_Forever',
+    name => /^BigWigs_Forever-.*-forever\.zip$/i.test(name),
+    'https://github.com/BigWigsMods/BigWigs_Forever/releases/download/v12.1.19/BigWigs_Forever-v12.1.19-forever.zip'
+  );
+
+  const [coreBuf, foreverBuf] = await Promise.all([
+    downloadBuffer(coreUrl, 'bigwigs-core.zip'),
+    downloadBuffer(foreverUrl, 'bigwigs-forever.zip'),
+  ]);
+  const coreZip = await loadUpstreamZip(coreBuf, 'BigWigs');
+  const foreverZip = await loadUpstreamZip(foreverBuf, 'BigWigs_Forever');
+
+  const pack = new JSZip();
+  const coreStats = await copyZipFolders(pack, coreZip, BIGWIGS_CORE_FOLDERS);
+  const foreverStats = await copyZipFolders(pack, foreverZip, BIGWIGS_FOREVER_FOLDERS);
+  await validateRaidAddonPack('bigwigs', pack);
+
+  const outBuf = await generateBundledZip(pack);
+  fs.writeFileSync(path.join(OUTPUT_DIR, 'bigwigs.zip'), outBuf);
+  const coreVersion = await readTocVersion(pack, 'BigWigs/BigWigs.toc');
+  const foreverVersion = await readTocVersion(pack, 'BigWigs_Forever/BigWigs_Forever.toc');
+  recordBundledVersion(
+    'bigwigs',
+    `${coreVersion} + Forever ${foreverVersion}`,
+    `${coreBuf.sourceUrl || coreUrl} + ${foreverBuf.sourceUrl || foreverUrl}`
+  );
+  console.log(
+    `[BigWigs] 核心 ${coreStats.files} 个文件 + Forever 模块 ${foreverStats.files} 个文件（跳过正式服模块 ${coreStats.skipped} 个文件）`
+  );
+  console.log(`[✓] bigwigs.zip generated (${(outBuf.length / (1024 * 1024)).toFixed(2)} MB)`);
+}
+
+// 20. Deadly Boss Mods：核心 + 官方 DBM-Vanilla_Forever（含 Forever / Vanilla 团本与世界首领）
+async function processDBM() {
+  const coreUrl = await resolveGitHubReleaseAsset(
+    'DeadlyBossMods/DeadlyBossMods',
+    name => /^DBM-Core-.*\.zip$/i.test(name),
+    'https://github.com/DeadlyBossMods/DeadlyBossMods/releases/download/12.1.30/DBM-Core-12.1.30.zip'
+  );
+  const vanillaUrl = await resolveGitHubReleaseAsset(
+    'DeadlyBossMods/DBM-Vanilla',
+    name => /^DBM-Vanilla_Forever-.*\.zip$/i.test(name),
+    'https://github.com/DeadlyBossMods/DBM-Vanilla/releases/download/r847/DBM-Vanilla_Forever-r847.zip'
+  );
+
+  const [coreBuf, vanillaBuf] = await Promise.all([
+    downloadBuffer(coreUrl, 'dbm-core.zip'),
+    downloadBuffer(vanillaUrl, 'dbm-vanilla-forever.zip'),
+  ]);
+  const coreZip = await loadUpstreamZip(coreBuf, 'DBM-Core');
+  const vanillaZip = await loadUpstreamZip(vanillaBuf, 'DBM-Vanilla_Forever');
+
+  const pack = new JSZip();
+  const coreStats = await copyZipFolders(pack, coreZip, DBM_CORE_FOLDERS);
+  const vanillaStats = await copyZipFolders(pack, vanillaZip, DBM_FOREVER_FOLDERS);
+  await validateRaidAddonPack('dbm', pack);
+
+  const outBuf = await generateBundledZip(pack);
+  fs.writeFileSync(path.join(OUTPUT_DIR, 'dbm.zip'), outBuf);
+  const coreVersion = await readTocVersion(pack, 'DBM-Core/DBM-Core.toc');
+  const vanillaVersion = await readTocVersion(pack, 'DBM-Raids-Forever/DBM-Raids-Forever.toc');
+  recordBundledVersion(
+    'dbm',
+    `${coreVersion} + Forever ${vanillaVersion}`,
+    `${coreBuf.sourceUrl || coreUrl} + ${vanillaBuf.sourceUrl || vanillaUrl}`
+  );
+  console.log(
+    `[DBM] 核心 ${coreStats.files} 个文件 + Forever 模块 ${vanillaStats.files} 个文件（跳过正式服模块 ${coreStats.skipped} 个文件）`
+  );
+  console.log(`[✓] dbm.zip generated (${(outBuf.length / (1024 * 1024)).toFixed(2)} MB)`);
+}
+
+// 21. Details! Damage Meter：CurseForge 官方包（含 Details_Camelot.toc 与官方扩展模块）
+async function processDetails() {
+  const cacheName = 'details.zip';
+  const FALLBACK_URL =
+    'https://edge.forgecdn.net/files/10187/926/Details-Details.20261210.15472.172.zip';
+  const latestCf = await getLatestCurseForgeFile(
+    61284,
+    (name, file) =>
+      /^Details-Details\..*\.zip$/i.test(name) &&
+      (!Array.isArray(file?.gameVersionTypeIds) ||
+        file.gameVersionTypeIds.includes(FOREVER_GAME_VERSION_TYPE_ID))
+  );
+
+  const primaryUrl = latestCf?.url || FALLBACK_URL;
+  let rawBuf;
+  let sourceUrl = primaryUrl;
+  try {
+    rawBuf = await downloadBuffer(primaryUrl, cacheName);
+    sourceUrl = rawBuf.sourceUrl || primaryUrl;
+  } catch (primaryErr) {
+    if (primaryUrl === FALLBACK_URL) throw primaryErr;
+    console.warn(`[Warn] Details! 最新版下载失败（${primaryErr.message}），尝试固定兜底地址`);
+    rawBuf = await downloadBuffer(FALLBACK_URL, cacheName);
+    sourceUrl = rawBuf.sourceUrl || FALLBACK_URL;
+  }
+
+  const pack = await loadUpstreamZip(rawBuf, 'Details!');
+  await validateRaidAddonPack('details', pack);
+  const outBuf = await generateBundledZip(pack);
+  fs.writeFileSync(path.join(OUTPUT_DIR, 'details.zip'), outBuf);
+  recordBundledVersion(
+    'details',
+    await readTocVersion(pack, 'Details/Details_Camelot.toc'),
+    sourceUrl
+  );
+  console.log(`[✓] details.zip generated (${(outBuf.length / (1024 * 1024)).toFixed(2)} MB)`);
+}
+
+// 22. ThreatClassic2：官方 GitHub Release 的 -forever 专用资产
+async function processThreatClassic2() {
+  const cacheName = 'threatclassic2.zip';
+  const url = await resolveGitHubReleaseAsset(
+    'dfherr/ThreatClassic2',
+    name => /^ThreatClassic2-.*-forever\.zip$/i.test(name),
+    'https://github.com/dfherr/ThreatClassic2/releases/download/2.80/ThreatClassic2-2.80-forever.zip'
+  );
+  const rawBuf = await downloadBuffer(url, cacheName);
+  const pack = await loadUpstreamZip(rawBuf, 'ThreatClassic2');
+  await validateRaidAddonPack('threatclassic2', pack);
+  const outBuf = await generateBundledZip(pack);
+  fs.writeFileSync(path.join(OUTPUT_DIR, 'threatclassic2.zip'), outBuf);
+  recordBundledVersion(
+    'threatclassic2',
+    await readTocVersion(pack, 'ThreatClassic2/ThreatClassic2.toc'),
+    rawBuf.sourceUrl || url
+  );
+  console.log(
+    `[✓] threatclassic2.zip generated (${(outBuf.length / (1024 * 1024)).toFixed(2)} MB)`
+  );
+}
+
 async function ensureClientBinaries() {
   const downloadsDir = path.resolve('public/downloads');
   if (!fs.existsSync(downloadsDir)) {
@@ -1835,6 +2028,36 @@ async function main() {
     console.log(describeHosting(verifyAddonHosting({ ids: ['tomtom'], addonsDir: OUTPUT_DIR })));
     return;
   }
+  if (onlyArg === 'bigwigs') {
+    await processBigWigs();
+    await finalizeBundledTocs(['bigwigs.zip']);
+    writeBundledVersions();
+    console.log(describeHosting(verifyAddonHosting({ ids: ['bigwigs'], addonsDir: OUTPUT_DIR })));
+    return;
+  }
+  if (onlyArg === 'dbm') {
+    await processDBM();
+    await finalizeBundledTocs(['dbm.zip']);
+    writeBundledVersions();
+    console.log(describeHosting(verifyAddonHosting({ ids: ['dbm'], addonsDir: OUTPUT_DIR })));
+    return;
+  }
+  if (onlyArg === 'details') {
+    await processDetails();
+    await finalizeBundledTocs(['details.zip']);
+    writeBundledVersions();
+    console.log(describeHosting(verifyAddonHosting({ ids: ['details'], addonsDir: OUTPUT_DIR })));
+    return;
+  }
+  if (onlyArg === 'threatclassic2' || onlyArg === 'tc2') {
+    await processThreatClassic2();
+    await finalizeBundledTocs(['threatclassic2.zip']);
+    writeBundledVersions();
+    console.log(
+      describeHosting(verifyAddonHosting({ ids: ['threatclassic2'], addonsDir: OUTPUT_DIR }))
+    );
+    return;
+  }
 
   console.log('=== Fetching & Bundling Curated Addons for wow.lich.tech ===');
   await ensureClientBinaries();
@@ -1855,12 +2078,16 @@ async function main() {
   await processTargetPanel();
   await processTinyInspect();
   await processTomTom();
+  await processBigWigs();
+  await processDBM();
+  await processDetails();
+  await processThreatClassic2();
   await processWoWF(questieDbBuf);
   await finalizeBundledTocs();
   writeBundledVersions();
   // 硬约束：每个插件的安装包都必须能在 public/ 下找到，绝不允许线上回退到外部下载源
   console.log(describeHosting(verifyAddonHosting({ ids: Object.keys(bundledVersions), addonsDir: OUTPUT_DIR })));
-  console.log('=== All 18 Addons successfully bundled & localized into public/addons/ ===');
+  console.log('=== All 22 Addons successfully bundled & localized into public/addons/ ===');
 }
 
 main().catch(err => {
