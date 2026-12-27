@@ -6,13 +6,13 @@
   },
   "bigwigs": {
     "version": "v433",
-    "hash": "ea693b4431d5a21cd36600345a4648abc9ba48370fb4d0d959b4162955b363f6",
-    "source": "https://github.com/BigWigsMods/BigWigs/releases/download/v433/BigWigs-v433.zip + https://github.com/BigWigsMods/BigWigs_Forever/releases/download/v12.1.19/BigWigs_Forever-v12.1.19-forever.zip"
+    "hash": "b9a4b51ae2ff3edbf529815884031537603dc820291fb05dc74f1e1dcac3de31",
+    "source": "https://github.com/BigWigsMods/BigWigs/releases/download/v433/BigWigs-v433.zip + https://github.com/BigWigsMods/BigWigs_Forever/releases/download/v12.1.20/BigWigs_Forever-v12.1.20-forever.zip"
   },
   "blackthornes-tradeskills": {
-    "version": "v1.86.0",
-    "hash": "a54e382849db5bdd904e884e25dd8a1650569f15f880c90e2ac974e4649febd1",
-    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.86.0/Blackthornes_TS-v1.86.0-forever.zip"
+    "version": "v1.87.0",
+    "hash": "a6005d163ae01da17a88152d52a73e3a126a1cf9a07e407b46aa3fba3eda9434",
+    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.87.0/Blackthornes_TS-v1.87.0-forever.zip"
   },
   "chatscrub": {
     "version": "v1.3.2",
@@ -90,9 +90,9 @@
     "source": "https://edge.forgecdn.net/files/9120/766/TargetPanel-1.0.1-forever-beta.zip"
   },
   "threatclassic2": {
-    "version": "v2.80",
-    "hash": "6c9b4db38491afa10a748b93866620ac92e5089b1c5ec065f408c32af8a19bf6",
-    "source": "https://github.com/dfherr/ThreatClassic2/releases/download/2.80/ThreatClassic2-2.80-forever.zip"
+    "version": "v2.81",
+    "hash": "ad3e36f1dbaeb4f219c49cbedc39a6f3426c2fb0eada03135fd7e086b3cf289b",
+    "source": "https://github.com/dfherr/ThreatClassic2/releases/download/2.81/ThreatClassic2-2.81-forever.zip"
   },
   "tinyinspect": {
     "version": "v1.60.1.112",
