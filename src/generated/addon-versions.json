@@ -10,9 +10,9 @@
     "source": "https://github.com/BigWigsMods/BigWigs/releases/download/v433/BigWigs-v433.zip + https://github.com/BigWigsMods/BigWigs_Forever/releases/download/v12.1.20/BigWigs_Forever-v12.1.20-forever.zip"
   },
   "blackthornes-tradeskills": {
-    "version": "v1.87.1",
-    "hash": "b2f2132b0ea15d07a1931d8e53b533685486f43fea2583fdf9b6ee6fd5ccf9a6",
-    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.87.1/Blackthornes_TS-v1.87.1-forever.zip"
+    "version": "v1.89.0",
+    "hash": "5edecf1e3b299bf572438154ef0946af5aba87a1d22e2353e7fdb90d1a22e692",
+    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.89.0/Blackthornes_TS-v1.89.0-forever.zip"
   },
   "chatscrub": {
     "version": "v1.3.2",
@@ -70,9 +70,9 @@
     "source": "/addons/openmap/parts.json"
   },
   "questie-forever": {
-    "version": "v12.23.0 + DB v1.1.18",
-    "hash": "ba356f22b35797b676dab6f677d2041ed10aefcdd2a3787eab751e6712ed4c2a",
-    "source": "https://edge.forgecdn.net/files/10672/398/Questie-v12.23.0.zip + https://github.com/Questie/QuestieDB/releases/download/v1.1.18/QuestieDB-1.1.18-Forever.zip"
+    "version": "v12.23.0 + DB v1.1.19",
+    "hash": "97eff62ef4c52225a3660c087976d42cac18345b2fdbd8571b6dd3451f2e47ba",
+    "source": "https://edge.forgecdn.net/files/10672/398/Questie-v12.23.0.zip + https://github.com/Questie/QuestieDB/releases/download/v1.1.19/QuestieDB-1.1.19-Forever.zip"
   },
   "sbf": {
     "version": "2026.12.17.1",
@@ -106,7 +106,7 @@
   },
   "wowf": {
     "version": "v1.2.69 + DB v2026.11.20",
-    "hash": "132905bb3f382848c4684ba5d40d7146d95e0383b51fc6517bd689b5befd277a",
+    "hash": "ce7b820a2ca053fd380756dd88265286c8e0fd4a35aef395936d4393e1dd94aa",
     "source": "local-snapshot (DB v2026.11.20)"
   }
 }
