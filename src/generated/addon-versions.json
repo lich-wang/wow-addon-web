@@ -30,9 +30,9 @@
     "source": "https://edge.forgecdn.net/files/10187/926/Details-Details.20261210.15472.172.zip"
   },
   "dungeonsforever": {
-    "version": "v2.2.90",
-    "hash": "0bba83de15744f6882e33d1859c83f2987245295ffa7c63d8afcf1cfa08f8f2e",
-    "source": "https://edge.forgecdn.net/files/10651/223/DungeonsForever2.2.90.zip"
+    "version": "v2.3.0",
+    "hash": "8455607df366cca19ff842e7c81007b6256be394fd79984481bf4c8c692e1880",
+    "source": "https://edge.forgecdn.net/files/10673/119/DungeonsForever2.3.0.zip"
   },
   "fogger": {
     "version": "v3.4.1",
@@ -70,9 +70,9 @@
     "source": "/addons/openmap/parts.json"
   },
   "questie-forever": {
-    "version": "v12.22.1 + DB v1.1.17",
-    "hash": "5901cbc766a07edf1ac64b20aed0752ec35955d89f800c109bc16ecc1b054df0",
-    "source": "https://edge.forgecdn.net/files/10610/807/Questie-v12.22.1.zip + https://github.com/Questie/QuestieDB/releases/download/v1.1.17/QuestieDB-1.1.17-Forever.zip"
+    "version": "v12.23.0 + DB v1.1.18",
+    "hash": "ba356f22b35797b676dab6f677d2041ed10aefcdd2a3787eab751e6712ed4c2a",
+    "source": "https://edge.forgecdn.net/files/10672/398/Questie-v12.23.0.zip + https://github.com/Questie/QuestieDB/releases/download/v1.1.18/QuestieDB-1.1.18-Forever.zip"
   },
   "sbf": {
     "version": "2026.12.17.1",
@@ -106,7 +106,7 @@
   },
   "wowf": {
     "version": "v1.2.69 + DB v2026.11.20",
-    "hash": "3184c43293f0b2216ecc2f01e3e35a9b44a827b921dd0ef404ed045c9c11d465",
+    "hash": "132905bb3f382848c4684ba5d40d7146d95e0383b51fc6517bd689b5befd277a",
     "source": "local-snapshot (DB v2026.11.20)"
   }
 }
