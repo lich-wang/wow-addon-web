@@ -46,14 +46,7 @@ aside nav a:hover{color:var(--gold)}
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:99px;background:var(--panel);padding:3px;margin:4px 0 16px}
 .seg button{font:600 15px/1 var(--sans);color:var(--ink);background:none;border:0;border-radius:99px;min-height:44px;padding:0 16px;cursor:pointer}
 .seg button[aria-pressed=true]{background:var(--gold);color:#141d30}
-.tree{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 20px}
-.node{background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:12px 16px;line-height:1.6;font-size:15px}
-.node b{display:block;font:600 21px/1.35 var(--serif);color:#f7efdc;overflow-wrap:anywhere}
 .root{grid-column:1/-1;text-align:center}
-.half{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px}
-.arm{text-align:center;color:var(--mute);font-size:14px;line-height:1.5;padding:9px 4px}
-.arm::before{content:"";display:block;width:1px;height:14px;background:var(--goldline);margin:0 auto 4px}
-.node.r-{border-color:var(--sin)}.node.s-{border-color:var(--shen)}.node.q-{border-color:var(--quel)}
 .time{list-style:none;padding:0;margin:20px 0 0}
 .time li{display:grid;grid-template-columns:9.5em minmax(0,1fr);gap:18px;padding:12px 0;border-top:1px solid var(--line);max-width:none}
 .time b{color:var(--quel);font-size:15px}
@@ -71,7 +64,7 @@ details p{padding-bottom:4px}
 ul{padding-left:1.2em}.refs li{font-size:15px}
 footer{border-top:1px solid var(--goldline);background:#0c1428;font-size:14px;color:var(--mute);padding-block:22px}
 @media(max-width:900px){.cols{grid-template-columns:minmax(0,1fr);gap:24px;padding-top:24px}aside{order:-1}aside nav{position:static;display:flex;gap:18px;overflow-x:auto;padding-bottom:6px}aside b{display:none}aside nav a{flex:none;border:0;color:var(--link);min-height:44px;display:flex;align-items:center}}
-@media(max-width:620px){body{font-size:16px}.names{grid-template-columns:minmax(0,1fr)}.tree{gap:0 10px}.half{grid-template-columns:minmax(0,1fr)}.node{padding:10px}.node b{font-size:18px}.seg button{padding:0 12px}.time li{grid-template-columns:minmax(0,1fr);gap:2px}table{font-size:14px}.panel{padding:16px}}
+@media(max-width:620px){body{font-size:16px}.names{grid-template-columns:minmax(0,1fr)}.seg button{padding:0 12px}.time li{grid-template-columns:minmax(0,1fr);gap:2px}table{font-size:14px}.panel{padding:16px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 .pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:18px 0}
 .pair .panel b{display:block;font:600 22px/1.4 var(--serif);color:#f7efdc}
@@ -82,3 +75,13 @@ footer{border-top:1px solid var(--goldline);background:#0c1428;font-size:14px;co
 @media(max-width:620px){.pair,.solved{grid-template-columns:minmax(0,1fr)}}
 .quest{font-size:15px;color:var(--mute);margin:0 0 12px}.quest b{color:var(--quel);font-weight:600}
 .panel+p,.solved+p{margin-top:18px}
+.tree,.tree ul{list-style:none;margin:0;padding:0}.tree ul{padding-left:34px}
+.tree li{position:relative;max-width:none;margin:0;padding:0}.tree ul>li{padding-top:12px}
+.tree ul>li::before{content:"";position:absolute;left:-18px;top:34px;width:18px;border-top:1px solid var(--goldline)}
+.tree ul>li::after{content:"";position:absolute;left:-18px;top:0;bottom:0;border-left:1px solid var(--goldline)}
+.tree ul>li:last-child::after{bottom:auto;height:34px}
+.node{background:var(--panel);border:1px solid var(--line);border-left-width:4px;border-radius:4px;padding:10px 16px;line-height:1.6}
+.node b,.node strong{font:600 20px/1.35 var(--serif);color:#f7efdc;margin-right:10px;overflow-wrap:anywhere}
+.node small{font-size:14px;color:var(--ink)}.node small i{font-style:normal;color:var(--mute);margin-left:10px}.node p{margin:2px 0 0;font-size:15px;line-height:1.65;color:var(--mute);max-width:none}
+.node.r-{border-left-color:var(--sin)}.node.s-{border-left-color:var(--shen)}.node.q-{border-left-color:var(--quel)}.node.g-{border-left-color:var(--gold)}
+@media(max-width:620px){.tree ul{padding-left:18px}.tree ul>li::before{left:-11px;width:11px}.tree ul>li::after{left:-11px}.node{padding:10px 12px}}
