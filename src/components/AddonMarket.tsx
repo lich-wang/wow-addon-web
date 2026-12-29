@@ -203,7 +203,7 @@ export const AddonMarket: React.FC<AddonMarketProps> = ({
         <span className="min-w-0 flex-1">
           <span className="block text-sm font-bold text-amber-200">解谜专题：隐藏任务的背景与未解之谜</span>
           <span className="block text-xs text-slate-300 mt-0.5">
-            睡袋旅行者、晨之醒者（黎明唤醒者）、申多雷小精灵背后的故事，步骤和坐标见「巫妖王的无限隐藏任务」插件
+            睡袋旅行者、黎明唤醒者、申多雷小精灵背后的故事，步骤和坐标见「巫妖王的无限隐藏任务」插件
           </span>
         </span>
         <ChevronRight className="w-4 h-4 shrink-0 text-slate-400 group-hover:text-amber-300" aria-hidden="true" />
