@@ -715,6 +715,11 @@ end
 
 local function MigrateSavedData()
   WoWFCharDB.marks = WoWFCharDB.marks or {}
+  if (WoWFCharDB.markSchema or 0) < 2 then
+    local m = WoWFCharDB.marks
+    m["dawnwaker:1"], m["dawnwaker:2"] = m["dawnwaker:2"], m["dawnwaker:1"]
+    WoWFCharDB.markSchema = 2
+  end
   if WoWFDB.schema == 3 then return end
   local isUpgrade = next(WoWFDB) ~= nil
   -- 旧版百科的界面状态、配方与商人价缓存都已无用，只留图标位置

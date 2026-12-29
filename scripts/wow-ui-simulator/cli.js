@@ -330,6 +330,9 @@ const TESTS = {
     const again = start('WoWFDB = { schema = 3, minimapPos = 90 }');
     assert.doesNotMatch(chat(again), /已改为/);
     finish(again);
+    const mig = start('WoWFDB = { schema = 3 }; WoWFCharDB = { marks = { ["dawnwaker:2"] = true } }');
+    check(mig, 'WoWFCharDB.marks["dawnwaker:1"] == true and WoWFCharDB.marks["dawnwaker:2"] == nil and WoWFCharDB.markSchema == 2');
+    finish(mig);
     return rt;
   },
 };
