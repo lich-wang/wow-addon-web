@@ -27,7 +27,6 @@ import {
   HelpCircle,
   Layers,
   KeyRound,
-  BookOpen,
   ChevronRight,
 } from 'lucide-react';
 import { GithubIcon } from './icons/GithubIcon';
@@ -48,22 +47,6 @@ interface AddonMarketProps {
   onInstallAddon: (addon: CuratedAddon) => void;
   onPromptPickDirectory: () => void;
 }
-
-/** 站内静态专题页（public/ 下，整页跳转） */
-const TOPICS = [
-  {
-    href: '/secrets/',
-    icon: KeyRound,
-    title: '解谜专题：未解之谜与隐藏任务',
-    desc: '睡袋终点的石刻钥匙、申多雷小精灵等未解线索，附已解速查',
-  },
-  {
-    href: '/dawn-waker/',
-    icon: BookOpen,
-    title: '晨之醒者剧情讲解',
-    desc: '黎明唤醒者双剑的故事，以及辛多雷、辛德拉、申多雷的区别',
-  },
-];
 
 const iconMap: Record<string, React.ReactNode> = {
   Sword: <Sword className="w-5 h-5" />,
@@ -211,23 +194,20 @@ export const AddonMarket: React.FC<AddonMarketProps> = ({
         </div>
       )}
 
-      {/* 专题入口 */}
-      <nav aria-label="专题" className="grid gap-3 sm:grid-cols-2">
-        {TOPICS.map(({ href, icon: Icon, title, desc }) => (
-          <a
-            key={href}
-            href={href}
-            className="group flex items-center gap-3 p-4 rounded-xl bg-slate-900 border border-amber-500/30 hover:border-amber-400 transition-colors"
-          >
-            <Icon className="w-6 h-6 shrink-0 text-amber-400" aria-hidden="true" />
-            <span className="min-w-0 flex-1">
-              <span className="block text-sm font-bold text-amber-200">{title}</span>
-              <span className="block text-xs text-slate-300 mt-0.5">{desc}</span>
-            </span>
-            <ChevronRight className="w-4 h-4 shrink-0 text-slate-400 group-hover:text-amber-300" aria-hidden="true" />
-          </a>
-        ))}
-      </nav>
+      {/* 解谜专题入口：public/secrets/ 静态页，整页跳转 */}
+      <a
+        href="/secrets/"
+        className="group flex items-center gap-3 p-4 rounded-xl bg-slate-900 border border-amber-500/30 hover:border-amber-400 transition-colors"
+      >
+        <KeyRound className="w-6 h-6 shrink-0 text-amber-400" aria-hidden="true" />
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-bold text-amber-200">解谜专题：未解之谜、隐藏任务与剧情讲解</span>
+          <span className="block text-xs text-slate-300 mt-0.5">
+            睡袋终点的石刻钥匙、申多雷小精灵等未解线索，晨之醒者（黎明唤醒者）的故事，附已解任务速查
+          </span>
+        </span>
+        <ChevronRight className="w-4 h-4 shrink-0 text-slate-400 group-hover:text-amber-300" aria-hidden="true" />
+      </a>
 
       {/* Search & Categories Bar */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 p-4 rounded-xl bg-slate-900 border border-slate-800 shadow-lg">

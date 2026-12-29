@@ -83,5 +83,4 @@ footer{border-top:1px solid var(--goldline);background:#0c1428;font-size:14px;co
 .solved{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.solved details{background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:0 16px;align-self:start}
 .solved summary{line-height:1.5}.solved summary small{display:block;font-weight:400;color:var(--mute);font-size:14px}.solved p{font-size:15px;line-height:1.75}
 .solved [hidden]{display:none}
-.topiclink{display:flex;flex-wrap:wrap;gap:8px 24px;margin-top:6px}
 @media(max-width:620px){.pair,.solved,.trail li{grid-template-columns:minmax(0,1fr)}.trail li{gap:2px}}
