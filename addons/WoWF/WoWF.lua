@@ -98,7 +98,7 @@ local STATUS = {
   unsolved = "|cffff9955尚未解开|r",
 }
 local FACTION = { A = "|cff73adfa联盟|r", H = "|cfff2807a部落|r" }
-local CLASS = { HUNTER = "猎人" }
+local CLASS = { HUNTER = "猎人", DRUID = "德鲁伊", MAGE = "法师" }
 local nameCache = { n = {}, i = {}, q = {} }
 
 -- 官方名称由客户端异步加载，拿到后缓存；拿不到就用数据文件里的兜底名
@@ -211,10 +211,11 @@ end
 
 local FRAME_WIDTH, PADDING = 860, 14
 local LIST_WIDTH, PANE_HEIGHT = 236, 430
+local ROW_WIDTH, ROW_STEP = LIST_WIDTH - 24, 48 -- 右侧留给滚动条
 local DETAIL_WIDTH = FRAME_WIDTH - PADDING * 2 - LIST_WIDTH - 10 - 24
 local CARD_PAD = 10
 
-local mainFrame, detail
+local mainFrame, detail, list
 local settingRows, chainRows, cards = {}, {}, {}
 local selected = 1
 
@@ -443,15 +444,21 @@ local function SelectChain(index)
 end
 
 local function CreateChainList(f)
+  list = CreateFrame("ScrollFrame", "WoWFListScroll", f, "UIPanelScrollFrameTemplate")
+  list:SetSize(ROW_WIDTH, PANE_HEIGHT)
+  list:SetPoint("TOPLEFT", f, "TOPLEFT", PADDING, -42)
+  list.child = CreateFrame("Frame", nil, list)
+  list.child:SetSize(ROW_WIDTH, #DATA.chains * ROW_STEP)
+  list:SetScrollChild(list.child)
   for i, chain in ipairs(DATA.chains) do
-    local row = CreateFrame("Button", nil, f, "BackdropTemplate")
-    row:SetSize(LIST_WIDTH, 44)
-    row:SetPoint("TOPLEFT", f, "TOPLEFT", PADDING, -42 - (i - 1) * 48)
+    local row = CreateFrame("Button", nil, list.child, "BackdropTemplate")
+    row:SetSize(ROW_WIDTH, 44)
+    row:SetPoint("TOPLEFT", list.child, "TOPLEFT", 0, -(i - 1) * ROW_STEP)
     row:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8" })
     row.chain = chain
-    row.title = CreateText(row, "GameFontNormal", LIST_WIDTH - 60)
+    row.title = CreateText(row, "GameFontNormal", ROW_WIDTH - 50)
     row.title:SetPoint("TOPLEFT", row, "TOPLEFT", 8, -7)
-    row.meta = CreateText(row, "GameFontHighlightSmall", LIST_WIDTH - 16)
+    row.meta = CreateText(row, "GameFontHighlightSmall", ROW_WIDTH - 16)
     row.meta:SetPoint("TOPLEFT", row, "TOPLEFT", 8, -26)
     row.progress = CreateText(row, "GameFontHighlightSmall")
     row.progress:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -8)
@@ -542,7 +549,12 @@ local function CreateMainWindow()
   for i, chain in ipairs(DATA.chains) do
     if chain.key == WoWFCharDB.chain then selected = i end
   end
-  f:SetScript("OnShow", function() SelectChain(selected) end)
+  f:SetScript("OnShow", function()
+    -- 打开时让上次看的任务链留在列表可见范围内
+    local range = math.max(0, #DATA.chains * ROW_STEP - PANE_HEIGHT)
+    list:SetVerticalScroll(math.min((selected - 1) * ROW_STEP, range))
+    SelectChain(selected)
+  end)
   table.insert(UISpecialFrames, "WoWFMainFrame") -- Esc 关闭
 end
 

@@ -60,7 +60,7 @@
 | **Deadly Boss Mods (DBM 副本警报)** | `DBM-Core` | `v12.1.30 + Forever r847 (Forever 中文版)` | 无限服专属 (WoW Forever) | 经典必备的首领警报插件！用计时条、音效与屏幕警报提示首领技能倒计时、阶段转换、施法打断与跑位机制；**内置官方完整简体中文**。本站包由 `DBM-Core`、`DBM-GUI`、`DBM-StatusBarTimers` 与官方 `DBM-Vanilla_Forever` 的 Forever 团本（Barrow Deeps、海加尔峰）、经典旧世团本（13 个）与世界首领模块组成，已剔除非无限服的正式服资料片与宠物对战模块。 |
 | **Details! Damage Meter (伤害与治疗统计)** | `Details` | `Details.20261210.15472.172 (Forever 官方中文版)` | 无限服专属 (WoW Forever) | 直观专业的战斗数据统计与复盘工具！实时记录每场战斗的伤害、治疗与承伤，按玩家、技能和目标细分，支持战斗分段与历史记录。官方 CurseForge 包内含 `Details_Camelot.toc` 与**官方简体中文**，并附带遭遇战复盘（Encounter Breakdown）、TinyThreat 仇恨监视、团队检查（Raid Check）、Compare2、DataStorage、Streamer 与 Vanguard 等官方扩展模块。 |
 | **ThreatClassic2 (仇恨与威胁监视)** | `ThreatClassic2` | `v2.80 (Forever 官方中文版)` | 无限服专属 (WoW Forever) | 轻量可靠的仇恨监视器！实时列出当前目标附近队友的威胁值与百分比，高亮当前坦克，并预估你的每秒仇恨（TPS）与拉起仇恨所需时间；支持坦克/输出两套阈值警报、屏幕闪烁与提示音、近战/远程范围染色、脱战隐藏与 `/tc2` 可视化设置，**内置官方简体中文**。 |
-| **巫妖王的无限隐藏任务** | `WoWF` | `以包内 TOC 为准` | 无限服专属 (WoW Forever) | 无限服隐藏任务链攻略：洛克莫丹湖底的发夹、斯坦恩布莱德之谜、黎明唤醒者圣剑「艾露薇托尔」等，分步说明，坐标可点击定位，自动显示完成进度；附镜头与姓名板距离设置。 |
+| **巫妖王的无限隐藏任务** | `WoWF` | `以包内 TOC 为准` | 无限服专属 (WoW Forever) | 无限服隐藏任务攻略，共 29 条：舒适的睡袋、石刻钥匙、黎明唤醒者圣剑「艾露薇托尔」等，含未解线索，分步说明，坐标可点击定位，自动显示完成进度；附镜头与姓名板距离设置。 |
 
 ---
 

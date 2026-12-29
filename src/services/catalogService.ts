@@ -354,7 +354,7 @@ export const POPULAR_ADDONS: CuratedAddon[] = [
   {
     id: 'wowf',
     name: '巫妖王的无限隐藏任务',
-    description: '无限服隐藏任务链攻略：洛克莫丹湖底的发夹、斯坦恩布莱德之谜、黎明唤醒者圣剑「艾露薇托尔」等，分步说明，坐标可点击定位，自动显示完成进度；附镜头与姓名板距离设置。',
+    description: '无限服隐藏任务攻略，共 29 条：舒适的睡袋、石刻钥匙、黎明唤醒者圣剑「艾露薇托尔」等，含未解线索，分步说明，坐标可点击定位，自动显示完成进度；附镜头与姓名板距离设置。',
     author: 'lich.tech',
     category: 'QoL',
     icon: 'Wrench',
