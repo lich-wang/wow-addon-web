@@ -10,9 +10,9 @@
     "source": "https://github.com/BigWigsMods/BigWigs/releases/download/v433/BigWigs-v433.zip + https://github.com/BigWigsMods/BigWigs_Forever/releases/download/v12.1.20/BigWigs_Forever-v12.1.20-forever.zip"
   },
   "blackthornes-tradeskills": {
-    "version": "v1.89.3",
-    "hash": "b42f659eb60d652bfbca54798078b68dd6a2ba2820a98c89297f3542ed062d19",
-    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.89.3/Blackthornes_TS-v1.89.3-forever.zip"
+    "version": "v1.90.0",
+    "hash": "8c0ae66c5bb8484c8198886d422b7145b589f70b456b5a51f768642a286fe353",
+    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.90.0/Blackthornes_TS-v1.90.0-forever.zip"
   },
   "chatscrub": {
     "version": "v1.3.2",
@@ -30,9 +30,9 @@
     "source": "https://edge.forgecdn.net/files/10187/926/Details-Details.20261210.15472.172.zip"
   },
   "dungeonsforever": {
-    "version": "v2.3.3",
-    "hash": "1f780c7f73742742d3d71092cfcce3aa0765cf49ea42958ccf9f901d3dce3625",
-    "source": "https://edge.forgecdn.net/files/10705/41/DungeonsForever2.3.3.zip"
+    "version": "v2.3.5",
+    "hash": "b503e26a4497806f3963e3cf63aa83dc35fba818b272837dfd5a5bdc25ee2f39",
+    "source": "https://edge.forgecdn.net/files/10714/791/DungeonsForever2.3.5.zip"
   },
   "fogger": {
     "version": "v3.4.1",
@@ -55,9 +55,9 @@
     "source": "https://github.com/parnic/ice-hud/releases/download/v1.17.37/IceHUD-v1.17.37.zip"
   },
   "layer-anarchy": {
-    "version": "v0.2.8",
-    "hash": "960777b548a93f32cf1808dfe8364de4a1df39bc01e8c5154c27acfbee75bd28",
-    "source": "https://github.com/srhinos/LayerAnarchy/releases/download/v0.2.8/LayerAnarchy-v0.2.8-forever.zip"
+    "version": "v0.2.9",
+    "hash": "e07f9163af051566110679c6828e595eb231a637f1ed10c284022df5301bccb1",
+    "source": "https://github.com/srhinos/LayerAnarchy/releases/download/v0.2.9/LayerAnarchy-v0.2.9-forever.zip"
   },
   "lueur": {
     "version": "v2.3.0",
@@ -105,8 +105,8 @@
     "source": "https://edge.forgecdn.net/files/9964/66/TomTom-v4.5.0-release.zip"
   },
   "wowf": {
-    "version": "v2.0.71",
-    "hash": "805324fd76c3372a3e6a02e5dcc3b1614f990b89f050fb5bef0c2bf1a4fd15bb",
+    "version": "v2.0.72",
+    "hash": "7faf6801c06380c4ac54dbbf381b4589ffebf64f8a1640579018f949ff7a25d5",
     "source": "addons/WoWF"
   }
 }
