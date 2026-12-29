@@ -165,7 +165,7 @@ test('注释行与跨目录 `..\\` 引用不会被误判', async () => {
 
 // ---------------------------------------------------------------------------
 // 「文件夹同名清单」镜像：QuestieDB 本地残留的旧 QuestieDB.toc 曾导致
-// QuestieDB 加载失败，并连带 WoWF 报 Failed to load missing dependency [QuestieDB]。
+// QuestieDB 加载失败，并连带依赖它的插件报 Failed to load missing dependency [QuestieDB]。
 // ---------------------------------------------------------------------------
 
 test('QuestieDB 会额外补一份与 Forever 字节一致的同名清单', async () => {

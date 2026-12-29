@@ -53,7 +53,7 @@ jobs:
         run: node scripts/addon-hosting.js
 
       - name: Verify WoWF UI Rendering with WoW UI Simulator
-        run: npm run sim:wowf -- --no-html --strict-data
+        run: npm run sim:wowf -- --no-html --zip public/addons/wowf.zip
 
       - name: Fetch Latest Desktop Client Release to public/downloads
         run: node scripts/fetch-client.js
@@ -70,11 +70,11 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: pages deploy dist --project-name wow-addon-web --branch main --commit-dirty=true
 
-      # 部署后立刻打生产站点验收：期望值来自本次构建刚生成的版本清单与 public/wiki，
-      # 能证明「线上跑的就是这次构建的产物」（ZIP 完整性、OpenMap 分片、wiki 资源、安装包）。
+      # 部署后立刻打生产站点验收：期望值来自本次构建刚生成的版本清单，
+      # 能证明「线上跑的就是这次构建的产物」（ZIP 完整性、OpenMap 分片、安装包）。
       - name: Verify Live Deployment (downloads & assets)
         if: success()
-        run: node scripts/verify-live-deploy.mjs --compare-local --retries 8
+        run: node scripts/verify-live-deploy.mjs --retries 8
 
       - name: Upload Live Verification Report
         if: always()

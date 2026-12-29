@@ -5,10 +5,7 @@ const { lua, lauxlib, lualib, interop, to_luastring } = fengari;
 
 /**
  * 与运行环境无关的 WoW Lua 模拟运行时核心。
- *
- * 同一份实现同时服务于：
- * - Node 侧 CI 渲染回归（scripts/wow-ui-simulator/runtime.js 注入磁盘上的 wow-shim.lua）
- * - 浏览器侧「无限百科」页面（Web Worker 内注入打包进来的 shim），保证网页与游戏内渲染完全一致
+ * 由 runtime.js 注入磁盘上的 wow-shim.lua，供 CI 渲染回归使用。
  */
 export class WoWSimulatorRuntimeCore {
   /**

@@ -2,34 +2,20 @@ std = "lua51"
 max_line_length = false
 
 globals = {
-  "WoWF_Data",
   "WoWFDB",
-  "WoWF_CraftArb",
-  "WoWF_BisGuide",
+  "WoWFCharDB",
+  "WoWF_HiddenQuests",
   "SLASH_WOWF1",
   "SLASH_WOWF2",
   "SlashCmdList",
-  "BlackthornesTSDB",
-  _G = {
-    fields = {
-      BlackthornesTSDB = { other_fields = true },
-    },
-  },
 }
 
 read_globals = {
   "UIParent",
   "Minimap",
-  "WorldMapFrame",
   "GameTooltip",
   "DEFAULT_CHAT_FRAME",
   "CreateFrame",
-  "C_Timer",
-  "C_TradeSkillUI",
-  "C_Map",
-  "C_QuestLog",
-  "Enum",
-  "QuestieDB",
 }
 
 ignore = {

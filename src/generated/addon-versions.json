@@ -105,8 +105,8 @@
     "source": "https://edge.forgecdn.net/files/9964/66/TomTom-v4.5.0-release.zip"
   },
   "wowf": {
-    "version": "v1.2.69 + DB v2026.11.20",
-    "hash": "ce7b820a2ca053fd380756dd88265286c8e0fd4a35aef395936d4393e1dd94aa",
-    "source": "local-snapshot (DB v2026.11.20)"
+    "version": "v2.0.70",
+    "hash": "bd779e8cd29c70fbe40126cad8a647a9dcbdf990e704dd518c220e8fd9c43445",
+    "source": "addons/WoWF"
   }
 }

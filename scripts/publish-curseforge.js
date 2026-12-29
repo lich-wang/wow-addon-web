@@ -23,9 +23,8 @@ import JSZip from 'jszip';
 const API_BASE = (process.env.CF_API_BASE || 'https://wow.curseforge.com').replace(/\/+$/, '');
 const UPLOAD_PATH_TEMPLATE = process.env.CF_UPLOAD_PATH || '/api/projects/{projectId}/upload-file';
 const DEFAULT_FILE = 'public/addons/wowf.zip';
-// WoWF 的 toc 声明 `## Dependencies: QuestieDB`，默认把 QuestieDB 作为必需依赖一并声明，
-// 这样 CurseForge 客户端安装 WoWF 时会自动带上 QuestieDB。可用 CF_RELATIONS_JSON=off 关闭。
-const DEFAULT_RELATIONS = [{ slug: 'questiedb', type: 'requiredDependency' }];
+// WoWF 可独立运行，默认不声明依赖；需要时用 CF_RELATIONS_JSON 指定。
+const DEFAULT_RELATIONS = [];
 
 const HELP = `发布 WoWF 插件包到 CurseForge
 
@@ -35,7 +34,7 @@ const HELP = `发布 WoWF 插件包到 CurseForge
 选项：
   --file <路径>           插件包路径（默认 ${DEFAULT_FILE}）
   --version <版本>        覆盖 toc 中的版本号（默认读取 ## Version）
-  --display-name <名称>   覆盖 CurseForge 文件名（默认「巫妖王的无限百科 <版本>」）
+  --display-name <名称>   覆盖 CurseForge 文件名（默认「巫妖王的无限隐藏任务 <版本>」）
   --release-type <类型>   release | beta | alpha（默认 release）
   --changelog <文本>      变更说明（Markdown）
   --changelog-file <路径> 从文件读取变更说明（优先级低于 --changelog）
@@ -48,8 +47,7 @@ const HELP = `发布 WoWF 插件包到 CurseForge
   CF_API_TOKEN            必填。CurseForge API token（X-Api-Token）
   CF_PROJECT_ID           必填。CurseForge 项目数字 ID
   CF_GAME_VERSION         可选。游戏版本 ID 或名称
-  CF_RELATIONS_JSON       可选。项目依赖，默认 [{"slug":"questiedb","type":"requiredDependency"}]，
-                          设为 off 可关闭默认依赖
+  CF_RELATIONS_JSON       可选。项目依赖，如 [{"slug":"questie","type":"optionalDependency"}]，默认无
   CF_API_BASE             可选。默认 ${API_BASE}
   CF_UPLOAD_PATH          可选。默认 ${UPLOAD_PATH_TEMPLATE}
 `;
@@ -177,9 +175,9 @@ function parseRelations(raw) {
   try {
     parsed = JSON.parse(value);
   } catch {
-    throw new Error('CF_RELATIONS_JSON 不是合法 JSON，示例：[{"slug":"questiedb","type":"requiredDependency"}]，或设为 off 关闭默认依赖');
+    throw new Error('CF_RELATIONS_JSON 不是合法 JSON，示例：[{"slug":"questie","type":"optionalDependency"}]');
   }
-  if (!Array.isArray(parsed)) throw new Error('CF_RELATIONS_JSON 必须是数组，或设为 off 关闭默认依赖');
+  if (!Array.isArray(parsed)) throw new Error('CF_RELATIONS_JSON 必须是数组');
   return parsed.filter(item => item && item.slug && item.type);
 }
 
@@ -203,9 +201,9 @@ function defaultChangelog() {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     }).trim();
-    return [`### ${tag}`, '', log || '- WoWF 数据更新与细节修复', '', '百科数据：仓库内置离线快照（scripts/locales/wowf-dataset.json）'].join('\n');
+    return [`### ${tag}`, '', log || '- WoWF 细节修复'].join('\n');
   } catch {
-    return 'WoWF 数据同步与细节修复。';
+    return 'WoWF 细节修复。';
   }
 }
 
@@ -313,7 +311,7 @@ async function main() {
   const version = shortVersion(rawVersion);
   const interfaceVersion = readTocField(toc, 'Interface');
   const derivedGameVersion = gameVersionFromInterface(interfaceVersion);
-  const displayName = opts.displayName || `巫妖王的无限百科 ${version}`;
+  const displayName = opts.displayName || `巫妖王的无限隐藏任务 ${version}`;
   const releaseType = opts.releaseType || 'release';
   if (!['release', 'beta', 'alpha'].includes(releaseType)) {
     throw new Error(`--release-type 只能是 release / beta / alpha，收到：${releaseType}`);

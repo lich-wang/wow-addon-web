@@ -32,11 +32,7 @@ import {
   loadBtNames,
   renderNameLines,
 } from './locales/blackthornes-names.js';
-import {
-  buildWoWFAddon,
-  hasValidZoneQuestsBuffer,
-  isValidZoneQuestsData,
-} from './locales/wowf.js';
+import { buildWoWFAddon } from './locales/wowf.js';
 
 const OUTPUT_DIR = path.resolve('public/addons');
 if (!fs.existsSync(OUTPUT_DIR)) {
@@ -729,23 +725,6 @@ async function downloadQuestieDBForever(deadlineMs = 30000) {
   return { dbUrl, dbBuf };
 }
 
-function getValidatedZoneQuestsSnapshot() {
-  const snapshotPath = path.join(UPSTREAM_CACHE_DIR, 'wowf-dataset.json');
-  if (!fs.existsSync(snapshotPath)) return null;
-  try {
-    const data = JSON.parse(fs.readFileSync(snapshotPath, 'utf8'));
-    if (!isValidZoneQuestsData(data?.zoneQuests, data?.zoneAreaIds)) return null;
-    return {
-      zoneQuests: data.zoneQuests,
-      zoneAreaIds: data.zoneAreaIds,
-      zoneCoveredIds: data.zoneCoveredIds || null,
-      questieDbVersion: data.meta?.questieDbVersion || '',
-    };
-  } catch {
-    return null;
-  }
-}
-
 async function validateQuestieDBArchiveBuffer(buf) {
   if (!buf || buf.length === 0) {
     return { valid: false, reason: 'QuestieDB archive buffer is empty.' };
@@ -792,9 +771,6 @@ async function validateQuestieDBArchiveBuffer(buf) {
   if (tocFileCount === 0 || bakedIdx < 0 || apiIdx <= bakedIdx) {
     return { valid: false, reason: 'QuestieDB TOC must declare src/read/baked.lua before src/api.lua.' };
   }
-  if (!(await hasValidZoneQuestsBuffer(buf))) {
-    return { valid: false, reason: 'QuestieDB archive produced an empty or incomplete zoneQuests index.' };
-  }
   return { valid: true, reason: '' };
 }
 
@@ -835,36 +811,6 @@ async function promoteValidQuestieDBBuffer(dbBuf, dbUrl = '') {
     }
   }
   return { valid: true, promoted };
-}
-
-async function ensureValidQuestieDBCache() {
-  const dbCachePath = path.join(UPSTREAM_CACHE_DIR, 'questie-db-forever.zip');
-  if (fs.existsSync(dbCachePath)) {
-    try {
-      const cachedBuf = fs.readFileSync(dbCachePath);
-      const check = await validateQuestieDBArchiveBuffer(cachedBuf);
-      if (check.valid) {
-        return { questieDbBuf: cachedBuf, useSnapshotOnly: false };
-      }
-    } catch {
-      // fall through to download
-    }
-  }
-  try {
-    const { dbUrl, dbBuf } = await downloadQuestieDBForever();
-    const { valid, reason } = await promoteValidQuestieDBBuffer(dbBuf, dbUrl);
-    if (!valid) {
-      throw new Error(reason || 'Downloaded questie-db-forever.zip failed archive validation.');
-    }
-    return { questieDbBuf: dbBuf, useSnapshotOnly: false };
-  } catch (err) {
-    const snapshot = getValidatedZoneQuestsSnapshot();
-    if (snapshot) {
-      console.warn(`[WoWF] QuestieDB refresh failed (${err.message}); falling back to cached zoneQuests snapshot.`);
-      return { questieDbBuf: null, useSnapshotOnly: true, snapshot };
-    }
-    throw err;
-  }
 }
 
 async function processQuestieForever() {
@@ -954,7 +900,6 @@ async function processQuestieForever() {
     `${coreUrl} + ${dbUrl}`
   );
   console.log(`[✓] questie-forever.zip generated (${(outBuf.length / (1024 * 1024)).toFixed(2)} MB)`);
-  return dbBuf;
 }
 
 // ---------------------------------------------------------------------------
@@ -1320,11 +1265,11 @@ async function processChatScrub() {
 }
 
 // ---------------------------------------------------------------------------
-// 14. 巫妖王的无限百科 (Offline In-Game Guide for WoW Forever)
+// 14. 巫妖王的无限隐藏任务 (本仓库 addons/WoWF)
 // ---------------------------------------------------------------------------
-async function processWoWF(questieDbBuf = null) {
-  const { zip, source } = await buildWoWFAddon(OUTPUT_DIR, UPSTREAM_CACHE_DIR, getHeadersForUrl, questieDbBuf);
-  recordBundledVersion('wowf', await readTocVersion(zip, 'WoWF/WoWF.toc'), source);
+async function processWoWF() {
+  const { version } = await buildWoWFAddon(OUTPUT_DIR);
+  recordBundledVersion('wowf', version, 'addons/WoWF');
 }
 
 // ---------------------------------------------------------------------------
@@ -1919,37 +1864,10 @@ async function finalizeBundledTocs(fileNames) {
   }
 }
 
-/**
- * 为「仅打包 WoWF」准备 QuestieDB 来源（纯离线）：
- * - 本地缓存通过完整性校验 → 用这份缓存补全副本任务
- * - 缓存缺失或无效 → 明确回退到仓库快照内的区域索引，并给出告警，绝不发起下载
- * @returns {Promise<Buffer | { useSnapshotOnly: true }>}
- */
-async function resolveOfflineQuestieDbSource() {
-  const cacheZip = path.join(UPSTREAM_CACHE_DIR, 'questie-db-forever.zip');
-  if (!fs.existsSync(cacheZip)) {
-    console.warn('[WoWF] 本地无 QuestieDB 缓存，回退到仓库快照内的区域任务索引（不下载）。');
-    return { useSnapshotOnly: true };
-  }
-  let valid = false;
-  try {
-    valid = await hasValidZoneQuestsIndex(UPSTREAM_CACHE_DIR);
-  } catch {
-    valid = false;
-  }
-  if (!valid) {
-    console.warn('[WoWF] 本地 QuestieDB 缓存未通过完整性校验，回退到仓库快照内的区域任务索引（不下载）。');
-    return { useSnapshotOnly: true };
-  }
-  return fs.readFileSync(cacheZip);
-}
-
-
 async function main() {
   const onlyArg = process.argv.find(a => a.startsWith('--only='))?.split('=')[1];
   if (onlyArg === 'wowf') {
-    // 仅打包 WoWF 时走纯离线路径：百科数据来自仓库内快照，QuestieDB 只用通过校验的本地缓存
-    await processWoWF(await resolveOfflineQuestieDbSource());
+    await processWoWF();
     await finalizeBundledTocs(['wowf.zip']);
     writeBundledVersions();
     return;
@@ -2068,7 +1986,7 @@ async function main() {
   await processDungeonsForever();
   await processBagnon();
   await processLueur();
-  const questieDbBuf = await processQuestieForever();
+  await processQuestieForever();
   await processForeverMouseTooltip();
   await processOpenMap();
   await processSpellActivationOverlay();
@@ -2083,7 +2001,7 @@ async function main() {
   await processDBM();
   await processDetails();
   await processThreatClassic2();
-  await processWoWF(questieDbBuf);
+  await processWoWF();
   await finalizeBundledTocs();
   writeBundledVersions();
   // 硬约束：每个插件的安装包都必须能在 public/ 下找到，绝不允许线上回退到外部下载源
