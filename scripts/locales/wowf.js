@@ -35,7 +35,7 @@ export function generateWoWFToc(version) {
 ## Notes-zhCN: 无限服隐藏任务链攻略：分步说明、可点击坐标、奖励预览和完成进度，附镜头与姓名板距离设置。
 ## Author: lich.tech
 ## Version: ${version}
-## OptionalDeps: TomTom
+## OptionalDeps: TomTom, Questie, DungeonsForever
 ## SavedVariables: WoWFDB
 ## SavedVariablesPerCharacter: WoWFCharDB
 ## X-Website: https://wow.lich.tech
