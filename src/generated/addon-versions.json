@@ -30,9 +30,9 @@
     "source": "https://edge.forgecdn.net/files/10187/926/Details-Details.20261210.15472.172.zip"
   },
   "dungeonsforever": {
-    "version": "v2.3.1",
-    "hash": "f9b5ff6afe390ce189d3303ae6dba6a7fb9b72f65eb4158d5c28a7066baae64b",
-    "source": "https://edge.forgecdn.net/files/10693/443/DungeonsForever2.3.1.zip"
+    "version": "v2.3.3",
+    "hash": "1f780c7f73742742d3d71092cfcce3aa0765cf49ea42958ccf9f901d3dce3625",
+    "source": "https://edge.forgecdn.net/files/10705/41/DungeonsForever2.3.3.zip"
   },
   "fogger": {
     "version": "v3.4.1",
@@ -105,8 +105,8 @@
     "source": "https://edge.forgecdn.net/files/9964/66/TomTom-v4.5.0-release.zip"
   },
   "wowf": {
-    "version": "v2.0.70",
-    "hash": "bd779e8cd29c70fbe40126cad8a647a9dcbdf990e704dd518c220e8fd9c43445",
+    "version": "v2.0.71",
+    "hash": "805324fd76c3372a3e6a02e5dcc3b1614f990b89f050fb5bef0c2bf1a4fd15bb",
     "source": "addons/WoWF"
   }
 }
