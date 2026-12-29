@@ -10,9 +10,9 @@
     "source": "https://github.com/BigWigsMods/BigWigs/releases/download/v433/BigWigs-v433.zip + https://github.com/BigWigsMods/BigWigs_Forever/releases/download/v12.1.20/BigWigs_Forever-v12.1.20-forever.zip"
   },
   "blackthornes-tradeskills": {
-    "version": "v1.89.0",
-    "hash": "5edecf1e3b299bf572438154ef0946af5aba87a1d22e2353e7fdb90d1a22e692",
-    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.89.0/Blackthornes_TS-v1.89.0-forever.zip"
+    "version": "v1.89.3",
+    "hash": "b42f659eb60d652bfbca54798078b68dd6a2ba2820a98c89297f3542ed062d19",
+    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.89.3/Blackthornes_TS-v1.89.3-forever.zip"
   },
   "chatscrub": {
     "version": "v1.3.2",
@@ -30,9 +30,9 @@
     "source": "https://edge.forgecdn.net/files/10187/926/Details-Details.20261210.15472.172.zip"
   },
   "dungeonsforever": {
-    "version": "v2.3.0",
-    "hash": "8455607df366cca19ff842e7c81007b6256be394fd79984481bf4c8c692e1880",
-    "source": "https://edge.forgecdn.net/files/10673/119/DungeonsForever2.3.0.zip"
+    "version": "v2.3.1",
+    "hash": "f9b5ff6afe390ce189d3303ae6dba6a7fb9b72f65eb4158d5c28a7066baae64b",
+    "source": "https://edge.forgecdn.net/files/10693/443/DungeonsForever2.3.1.zip"
   },
   "fogger": {
     "version": "v3.4.1",
