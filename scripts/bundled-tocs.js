@@ -44,7 +44,7 @@ function matchFlavorToc(toc) {
  * 而安装器只会「覆盖写入」、不删除旧文件（桌面端/助手的清理仍需 Rust 改动，
  * 见 issue #222）。因此只要包内**没有** `QuestieDB.toc`，用户本地那份陈旧残留就永远不会
  * 被覆盖 —— 它一直指向旧版行号/旧版引用清单，`QuestieDB` 于是加载失败，
- * 连带声明了 `Dependencies: QuestieDB` 的 WoWF 一起挂掉。
+ * 连带声明了 `Dependencies: QuestieDB` 的插件一起挂掉。
  *
  * 反过来说，只要包内带上与当期 `QuestieDB_Forever.toc` 字节一致的 `QuestieDB.toc`，
  * 任何一次覆盖安装都会把陈旧残留顶掉，无需依赖删除逻辑。
@@ -267,7 +267,7 @@ export async function validateFlavorTocs(zip) {
 
   // 白名单目录必须带上与 Forever 字节一致的「文件夹同名清单」：
   // 缺了它，用户本地陈旧的同名清单就会永久生效（安装器只覆盖写入，不删旧文件），
-  // 表现是 QuestieDB 加载失败并连带 WoWF 报 Failed to load missing dependency。
+  // 表现是 QuestieDB 加载失败并连带依赖它的插件报 Failed to load missing dependency。
   for (const folder of PLAIN_TOC_MIRROR_FOLDERS) {
     const sourcePath = findEntryIgnoreCase(zip, `${folder}/${folder}_${CANONICAL_FLAVOR}.toc`);
     if (!sourcePath) continue;

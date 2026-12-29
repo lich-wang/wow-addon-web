@@ -280,7 +280,7 @@ export const POPULAR_ADDONS: CuratedAddon[] = [
   {
     id: 'tomtom',
     name: 'TomTom (坐标与路径点导航)',
-    description: '经典便携坐标与路径点导航神器！支持 /way 添加路径点与悬浮导航箭头、大小地图坐标与可拖拽坐标块、死亡自动指向尸体、Ctrl+右键地图一键设点、/ttpaste 批量导入路径点，并与「巫妖王的无限百科」自动联动触发导航（输入 /tomtom 打开设置）。已补全 120+ 条缺失简体中文并修正错译。',
+    description: '经典便携坐标与路径点导航神器！支持 /way 添加路径点与悬浮导航箭头、大小地图坐标与可拖拽坐标块、死亡自动指向尸体、Ctrl+右键地图一键设点、/ttpaste 批量导入路径点（输入 /tomtom 打开设置）。已补全 120+ 条缺失简体中文并修正错译。',
     author: 'Cladhaire & Ludovicus',
     category: 'QoL',
     icon: 'Compass',
@@ -353,15 +353,15 @@ export const POPULAR_ADDONS: CuratedAddon[] = [
   },
   {
     id: 'wowf',
-    name: '巫妖王的无限百科',
-    description: '《魔兽世界：无限服》专属离线百科！内置完整数据快照，根据当前角色的等级、职业、专精、种族与阵营自动匹配：1-60升级路线与坐标导航、专精输出循环、10-60逐级天赋加点、一键生成职业宏、37大副本（含11个无限服新本）必接任务与掉落、露营睡袋/传承天赋/物资箱全攻略与最新热修公告。新增「制造套利」页：读取 EasyAuction 行情与角色专业等级，递归折算中间产物（布→布卷→装备）后筛选当前可制作且能盈利的配方，附魔角色还可比价装备分解收益。新增「NPC 商人购入 → 拍卖行出售」筛选通道：打开商人窗口自动采集买入价与库存，对比拍卖行最低售价（扣手续费）筛出可直接倒买倒卖的商品，制作成本也可优先采用已采集的商人材料价。支持「在售 ≥100」过滤，剔除挂单稀少的异常价格物品，利润统一按观测到的最低售价计算。',
+    name: '巫妖王的无限隐藏任务',
+    description: '无限服隐藏任务链攻略：洛克莫丹湖底的发夹、斯坦恩布莱德之谜、黎明唤醒者圣剑「艾露薇托尔」等，分步说明，坐标可点击定位，自动显示完成进度；附镜头与姓名板距离设置。',
     author: 'lich.tech',
     category: 'QoL',
-    icon: 'Compass',
+    icon: 'Wrench',
     defaultFolderName: 'WoWF',
-    latestVersion: bundledVersion('wowf', 'Forever 离线百科'),
+    latestVersion: bundledVersion('wowf', 'Forever 专用'),
     downloadUrl: '/addons/wowf.zip',
-    homeUrl: '/?tab=wiki',
+    homeUrl: 'https://github.com/lich-wang/wow-addon-web',
     gameFlavors: ['forever'],
     isForeverRecommended: true,
   },
@@ -446,8 +446,6 @@ function buildDownloadCandidates(addon: CuratedAddon): string[] {
 
 /**
  * 下载精选插件压缩包。
- * 说明：巫妖王的无限百科 的百科数据已在构建期烘焙进 wowf.zip，
- * 下载后无需再做任何联网同步。
  */
 export async function fetchCuratedAddonZip(
   addon: CuratedAddon,

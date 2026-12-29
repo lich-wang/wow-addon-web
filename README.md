@@ -55,12 +55,12 @@
 | **Forever Cleanse (一键解除诅咒与驱散)** | `ForeverCleanse` | `v0.4.1 (Forever 中文版)` | 无限服专属 (WoW Forever) | 解除诅咒/驱散助手！为每位队友显示一个格子，你能驱散其身上的减益时该格会按类型（诅咒/中毒/疾病/魔法）亮起并显示减益图标与剩余时间，点击格子即施放对应法术（左键第一个、右键第二个）；同一人叠多个可驱散减益时最多四个共用一格按块染色，支持小队与 40 人团队、战斗内照常点击、超距变暗、忽略列表与声音提醒（`/fc` 打开），**内置完整简体中文**。 |
 | **TargetPanel (紧凑目标与焦点面板)** | `TargetPanel` | `v1.0.1-forever-beta (Forever 中文版)` | 无限服专属 (WoW Forever) | 暴雪原版风格紧凑目标面板！无需替换默认头像，默认显示**焦点、焦点目标（Focus Target）与目标的目标（ToT）**，支持自由增删/排序目标、宠物与宠物目标，提供左键选中、右键团队标记、焦点快捷按钮与横纵布局调节（`/tp` 或小地图按钮打开设置），**内置完整简体中文**。 |
 | **TinyInspect (装备列表与装等观察)** | `TinyInspect` | `v1.60.1.106 (Forever 原生中文)` | 无限服专属 (WoW Forever) | 无限服专版经典装备列表与装等观察插件！打开角色面板或观察他人时在侧边直观列出全身装备清单、装等（按品质染色）、附魔信息与套装状态，支持观察对比自身装备、重排无限服角色/观察面板页签（黑曜/经典/职业皮肤与透明度调节），并覆盖背包/商人/浮窗装等、耐久度、小队队友装等/天赋与敌方姓名板目标（`/ti` 打开设置），**作者原生简体中文**。 |
-| **TomTom (坐标与路径点导航)** | `TomTom` | `v4.5.0-release (中文增强版)` | 无限服 / 经典 / 正式服 | 经典便携坐标与路径点导航神器！支持 `/way` 添加路径点与悬浮导航箭头、大小地图坐标与可拖拽坐标块、死亡自动指向尸体、Ctrl+右键地图一键设点、`/ttpaste` 批量导入，并与「巫妖王的无限百科」自动联动触发导航（`/tomtom` 打开设置），**补全 120+ 条缺失简体中文并修正错译**。 |
+| **TomTom (坐标与路径点导航)** | `TomTom` | `v4.5.0-release (中文增强版)` | 无限服 / 经典 / 正式服 | 经典便携坐标与路径点导航神器！支持 `/way` 添加路径点与悬浮导航箭头、大小地图坐标与可拖拽坐标块、死亡自动指向尸体、Ctrl+右键地图一键设点、`/ttpaste` 批量导入（`/tomtom` 打开设置），**补全 120+ 条缺失简体中文并修正错译**。 |
 | **BigWigs (团队副本首领警报)** | `BigWigs` | `v433 + Forever v12.1.19 (Forever 中文版)` | 无限服专属 (WoW Forever) | 无限服官方适配的模块化首领战警报！用可自定义的计时条、技能提示与音效警报，提前预告首领技能、阶段转换与关键机制；**内置官方简体中文**。本站包由 BigWigs 核心/选项/插件模块与官方 `BigWigs_Forever` 专属首领模块（海加尔峰、Barrow Deeps、奥妮克希亚等）组成，已剔除非无限服的正式服资料片模块。 |
 | **Deadly Boss Mods (DBM 副本警报)** | `DBM-Core` | `v12.1.30 + Forever r847 (Forever 中文版)` | 无限服专属 (WoW Forever) | 经典必备的首领警报插件！用计时条、音效与屏幕警报提示首领技能倒计时、阶段转换、施法打断与跑位机制；**内置官方完整简体中文**。本站包由 `DBM-Core`、`DBM-GUI`、`DBM-StatusBarTimers` 与官方 `DBM-Vanilla_Forever` 的 Forever 团本（Barrow Deeps、海加尔峰）、经典旧世团本（13 个）与世界首领模块组成，已剔除非无限服的正式服资料片与宠物对战模块。 |
 | **Details! Damage Meter (伤害与治疗统计)** | `Details` | `Details.20261210.15472.172 (Forever 官方中文版)` | 无限服专属 (WoW Forever) | 直观专业的战斗数据统计与复盘工具！实时记录每场战斗的伤害、治疗与承伤，按玩家、技能和目标细分，支持战斗分段与历史记录。官方 CurseForge 包内含 `Details_Camelot.toc` 与**官方简体中文**，并附带遭遇战复盘（Encounter Breakdown）、TinyThreat 仇恨监视、团队检查（Raid Check）、Compare2、DataStorage、Streamer 与 Vanguard 等官方扩展模块。 |
 | **ThreatClassic2 (仇恨与威胁监视)** | `ThreatClassic2` | `v2.80 (Forever 官方中文版)` | 无限服专属 (WoW Forever) | 轻量可靠的仇恨监视器！实时列出当前目标附近队友的威胁值与百分比，高亮当前坦克，并预估你的每秒仇恨（TPS）与拉起仇恨所需时间；支持坦克/输出两套阈值警报、屏幕闪烁与提示音、近战/远程范围染色、脱战隐藏与 `/tc2` 可视化设置，**内置官方简体中文**。 |
-| **巫妖王的无限百科** | `WoWF` | `以包内 TOC 为准 + DB 内置快照` | 无限服专属 (WoW Forever) | **离线运行**的游戏内智能百科（百科数据来自随仓库提交的快照，插件运行时不访问任何外部站点），并同步提供 `?tab=wiki` 网页版：在浏览器里直接运行插件本体，自选等级/种族/职业即可查看百科内容。网页版复用游戏内界面与内置数据快照，但不加载 QuestieDB，依赖游戏环境的区域任务链、任务前置与拍卖行情不会显示。根据当前角色的**等级、职业、专精、种族与阵营**自动匹配：1-60 练级路线与坐标导航、专精输出循环、10-60 逐级天赋加点、一键生成职业宏、37 大副本（含 11 个无限服新本）必接任务与掉落、露营睡袋/传承天赋/物资箱全攻略与最新热修公告。内置**「制造套利」页**：读取 EasyAuction 行情与角色专业等级，递归折算中间产物（布 → 布卷 → 装备）后筛选当前可制作且能盈利的配方，附魔角色还可比价装备分解收益；新增**「NPC 商人购入 → 拍卖行出售」**筛选通道，打开商人窗口即自动采集买入价与库存，对比拍卖行最低售价（扣手续费）筛出可直接倒买倒卖的商品，也可让制作成本优先采用已采集的商人材料价；新增「在售 ≥100」过滤，剔除挂单稀少的异常价格物品，利润统一按观测到的最低售价计算。 |
+| **巫妖王的无限隐藏任务** | `WoWF` | `以包内 TOC 为准` | 无限服专属 (WoW Forever) | 无限服隐藏任务链攻略：洛克莫丹湖底的发夹、斯坦恩布莱德之谜、黎明唤醒者圣剑「艾露薇托尔」等，分步说明，坐标可点击定位，自动显示完成进度；附镜头与姓名板距离设置。 |
 
 ---
 
@@ -83,13 +83,12 @@
 
 ---
 
-## 🩺 常见问题：QuestieDB 加载失败 / WoWF 跟着起不来
+## 🩺 常见问题：QuestieDB 加载失败
 
-`Logs\FrameXML.log` 里出现下面两行，几乎都是 **QuestieDB 目录里残留了旧版同名清单**：
+`Logs\FrameXML.log` 里出现下面这行，几乎都是 **QuestieDB 目录里残留了旧版同名清单**：
 
 ```
 AddOn [QuestieDB] failure to load: missing
-AddOn [WoWF] Failed to load missing dependency [QuestieDB]
 ```
 
 原因：安装器只「覆盖写入」、不删除旧文件（清理逻辑见 issue #222）。如果 `Interface\AddOns\QuestieDB\`
@@ -171,10 +170,10 @@ npm run tauri build
 
 ## 📤 自动发布到 CurseForge（WoWF）
 
-巫妖王的无限百科（`WoWF`）支持通过 GitHub Actions 自动发布到 CurseForge：
+巫妖王的无限隐藏任务（`WoWF`）支持通过 GitHub Actions 自动发布到 CurseForge：
 
-- **触发时机**：推送 `v*` tag，且自上一个 tag 以来 `addons/WoWF`、`scripts/locales/wowf.js` 或 `scripts/locales/wowf-dataset.json` 有变更；无变更时自动跳过，不影响其它 tag 流程。也可在 Actions 页面手动运行 `Publish WoWF to CurseForge`，勾选 `force` 强制发布。
-- **版本号**：取自打包产物内 `WoWF/WoWF.toc` 的 `## Version`（由 `scripts/locales/wowf.js` 按提交数自动生成，如 `v1.2.51`）。
+- **触发时机**：推送 `v*` tag，且自上一个 tag 以来 `addons/WoWF` 或 `scripts/locales/wowf.js` 有变更；无变更时自动跳过，不影响其它 tag 流程。也可在 Actions 页面手动运行 `Publish WoWF to CurseForge`，勾选 `force` 强制发布。
+- **版本号**：取自打包产物内 `WoWF/WoWF.toc` 的 `## Version`（由 `scripts/locales/wowf.js` 按提交数自动生成，如 `v2.0.51`）。
 - **变更说明**：自动取上一个 tag 到当前 tag 的 git 提交，生成 Markdown。
 - **游戏版本**：按 toc 的 `## Interface: 16001` 推导为 Forever `1.60.1` 并从 CurseForge 版本列表自动匹配；匹配不到时用 `CF_GAME_VERSION` 指定。
 
@@ -191,7 +190,7 @@ CurseForge 的 API 只能上传文件、不能创建项目，因此需要先手�
 | `CF_API_TOKEN` | Secret | 是 | CurseForge API Token（`X-Api-Token`） |
 | `CF_PROJECT_ID` | Secret | 是 | CurseForge 项目数字 ID |
 | `CF_GAME_VERSION` | Variable | 否 | 游戏版本 ID 或精确名称；默认按 `## Interface` 推导（16001 → 1.60.1），匹配不到会报错 |
-| `CF_RELATIONS_JSON` | Secret | 否 | 默认声明 QuestieDB 为必需依赖；自定义 JSON 覆盖，设为 `off` 关闭 |
+| `CF_RELATIONS_JSON` | Secret | 否 | 项目依赖 JSON，默认不声明依赖 |
 | `CF_PROJECT_SLUG` | Secret | 否 | 项目 slug，仅用于日志里拼出文件链接 |
 
 未配置 `CF_API_TOKEN` / `CF_PROJECT_ID` 时工作流只给出 warning 并跳过，不会阻塞发布。
@@ -199,7 +198,7 @@ CurseForge 的 API 只能上传文件、不能创建项目，因此需要先手�
 ### 本地预演与手工上传
 
 ```bash
-# 1. 打包当前 WoWF（纯离线：百科数据来自仓库内置快照 scripts/locales/wowf-dataset.json；QuestieDB 只读本地缓存，存在则用于补全副本任务，缺失则回退快照内的区域索引，不发起任何下载）
+# 1. 打包当前 WoWF（不访问网络）
 node scripts/fetch-addons.js --only=wowf
 
 # 2. 预演：只打印将上传的 metadata，不发写请求

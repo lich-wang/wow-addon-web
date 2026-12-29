@@ -50,7 +50,7 @@ jobs:
             PREV_TAG=$(git describe --tags --abbrev=0 HEAD 2>/dev/null || true)
           fi
           if [ -n "$PREV_TAG" ]; then RANGE="${PREV_TAG}..HEAD"; else RANGE="HEAD"; fi
-          WOWF_PATHS="addons/WoWF scripts/locales/wowf.js scripts/locales/wowf-dataset.json"
+          WOWF_PATHS="addons/WoWF scripts/locales/wowf.js"
           CHANGED=$(git log --oneline "$RANGE" -- $WOWF_PATHS | wc -l | tr -d ' ')
           echo "自 ${PREV_TAG:-仓库起点} 以来 WoWF 相关提交数：${CHANGED}"
 
@@ -78,10 +78,7 @@ jobs:
           {
             echo "### ${CURRENT_TAG:-手动发布 WoWF}"
             echo
-            if [ -n "$WOWF_LOG" ]; then echo "$WOWF_LOG"; else echo "- WoWF 数据同步与细节修复"; fi
-            echo
-            echo
-            echo "百科数据来自随仓库提交的离线快照（scripts/locales/wowf-dataset.json）。"
+            if [ -n "$WOWF_LOG" ]; then echo "$WOWF_LOG"; else echo "- WoWF 细节修复"; fi
           } > changelog.md
           cat changelog.md
 
@@ -95,16 +92,6 @@ jobs:
       - name: Install Dependencies
         if: steps.prep.outputs.skip != 'true'
         run: npm ci
-
-      # 复用 deploy.yml 的上游缓存，避免每次重新下载 QuestieDB
-      - name: Restore Raw Upstream Addon Cache
-        if: steps.prep.outputs.skip != 'true'
-        uses: actions/cache@v4
-        with:
-          path: .cache/upstream-addons
-          key: upstream-addons-${{ github.run_id }}
-          restore-keys: |
-            upstream-addons-
 
       - name: Build WoWF Package
         if: steps.prep.outputs.skip != 'true'

@@ -4,7 +4,6 @@ import { Navbar } from './components/Navbar';
 import { DirectoryBanner } from './components/DirectoryBanner';
 import { AddonList } from './components/AddonList';
 import { AddonMarket } from './components/AddonMarket';
-import { WikiExplorer } from './components/WikiExplorer';
 import { AddonDetailModal } from './components/AddonDetailModal';
 import { ZipInstallModal } from './components/ZipInstallModal';
 import { ShareModal } from './components/ShareModal';
@@ -79,11 +78,10 @@ export function App() {
       return '';
     }
   });
-  const [activeTab, setActiveTab] = useState<'installed' | 'market' | 'voice' | 'wiki'>(() => {
+  const [activeTab, setActiveTab] = useState<'installed' | 'market' | 'voice'>(() => {
     try {
       const params = new URLSearchParams(window.location.search);
       if (params.get('voiceRoom')) return 'voice';
-      if (params.get('tab') === 'wiki' || window.location.pathname === '/wiki') return 'wiki';
       return 'market';
     } catch {
       return 'market';
@@ -132,9 +130,8 @@ export function App() {
       const res = await evaluateBrowserCompatibility(agentStatus);
       if (!active) return;
       setCompatibility(res);
-      // 兼容性提示只服务于「需要访问本地目录」的流程：
-      // 百科页不碰文件系统，不能因为环境不支持就把用户弹走。
-      const needsDirectoryAccess = activeTab !== 'wiki' && activeTab !== 'voice';
+      // 兼容性提示只服务于「需要访问本地目录」的流程，语音页不受影响
+      const needsDirectoryAccess = activeTab !== 'voice';
       if (needsDirectoryAccess && !res.isCompatible && !isBrowserCheckDismissed() && !compatPromptedRef.current) {
         compatPromptedRef.current = true;
         setIsCompatModalOpen(true);
@@ -149,8 +146,8 @@ export function App() {
   const handleContinueBrowsing = () => {
     dismissBrowserCheck();
     setIsCompatModalOpen(false);
-    // 从百科/语音进入时停留在原页面，只有需要目录的流程才回到市场
-    if (activeTab === 'wiki' || activeTab === 'voice') return;
+    // 从语音进入时停留在原页面，只有需要目录的流程才回到市场
+    if (activeTab === 'voice') return;
     handleBrowseMarket();
   };
 
@@ -691,7 +688,7 @@ export function App() {
         )}
 
         {/* Directory Banner when not authorized (hidden on voice tab) */}
-        {activeTab !== 'voice' && activeTab !== 'wiki' && !directoryState.isAuthorized && !needsResumeAuth && (
+        {activeTab !== 'voice' && !directoryState.isAuthorized && !needsResumeAuth && (
           <DirectoryBanner
             onPickDirectory={handlePickDirectory}
             isPicking={isPicking}
@@ -706,9 +703,7 @@ export function App() {
 
         {/* Voice Chat tab rendered independently of directory scanning isLoading */}
         <div {...tabPanelA11yProps(activeTab)}>
-        {activeTab === 'wiki' ? (
-          <WikiExplorer />
-        ) : activeTab === 'voice' ? (
+        {activeTab === 'voice' ? (
           <VoiceChat
             voiceState={voiceState}
             initialRoomId={initialVoiceRoomId}

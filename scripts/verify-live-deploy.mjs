@@ -2,8 +2,8 @@
  * 线上部署冒烟校验（部署后立即校验 / 定时巡检共用）。
  *
  * 只做「拿生产站点和一个期望值对照」这一件事：
- *   - 在 deploy.yml 里跑时，期望值来自**刚刚构建出来**的 src/generated/addon-versions.json
- *     与 public/wiki，能证明「部署上去的就是这次构建的产物」；
+ *   - 在 deploy.yml 里跑时，期望值来自**刚刚构建出来**的 src/generated/addon-versions.json，
+ *     能证明「部署上去的就是这次构建的产物」；
  *   - 在独立的定时 workflow 里跑，期望值来自仓库提交的版本清单，能发现
  *     「线上悄悄回退 / 分片 404 / 手动改坏」这类事故。
  *
@@ -11,15 +11,13 @@
  *   1. /addons/<id>.zip：HTTP 200、非 HTML、ZIP 可解析（CRC32）、主 TOC 版本与期望一致、
  *      主 TOC 声明的 .lua 都在包里；
  *   2. OpenMap 分片：parts.json 版本一致、全部分片可下载且大小与 chunks 元数据一致；
- *   3. /wiki/*.lua：可下载，且与 .manifest.json 里记录的 sha256 自洽（防半更新）；
- *   4. /downloads：client-version.json 可解析，声明的安装包可下载且大小一致；
- *   5. 首页与它引用的 JS bundle 可下载。
+ *   3. /downloads：client-version.json 可解析，声明的安装包可下载且大小一致；
+ *   4. 首页与它引用的 JS bundle 可下载。
  *
  * 用法：
  *   node scripts/verify-live-deploy.mjs [options]
  *     --base <url>             目标站点，默认 https://wow.lich.tech
  *     --expect-manifest <path> 期望版本清单，默认 src/generated/addon-versions.json
- *     --compare-local          与本机 public/wiki 逐字节比对（部署后校验时用）
  *     --skip-parts             跳过 OpenMap 分片（本地快查用）
  *     --retries <n>            下载失败重试次数，默认 6（Pages 刚部署完有传播延迟）
  *     --parts-concurrency <n>  分片并发数，默认 8
@@ -51,12 +49,10 @@ const argValue = (name, fallback) => {
 
 const BASE = argValue('--base', 'https://wow.lich.tech').replace(/\/$/, '');
 const EXPECT_MANIFEST = path.resolve(ROOT, argValue('--expect-manifest', 'src/generated/addon-versions.json'));
-const COMPARE_LOCAL = flag('--compare-local');
 const SKIP_PARTS = flag('--skip-parts');
 const RETRIES = Number(argValue('--retries', '6'));
 const PARTS_CONCURRENCY = Number(argValue('--parts-concurrency', '8'));
 
-const LOCAL_WIKI_DIR = path.join(ROOT, 'public/wiki');
 
 /**
  * 本次运行的缓存穿透 token。每次进程启动都不同，所以巡检永远打不到上一次留下的缓存键。
@@ -130,8 +126,6 @@ async function fetchBuf(url, opts = {}) {
   return { buf: Buffer.from(await res.arrayBuffer()), headers: res.headers };
 }
 
-const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
-
 /**
  * 版本归一化：去显示用 `#`/`v` 前缀、去「+ DB …」与尾部括号说明。
  * 部分 CurseForge 包（如 Details!）的 TOC 写作 `#Details.…`，`#` 只是显示前缀，不属于版本号。
@@ -150,20 +144,15 @@ export function normalizeVersion(value) {
 /**
  * WoWF 的版本号由 `git rev-list --count` 在构建时算出（改动越多样本数越大），
  * 仓库里提交的清单天生会滞后一两个提交。所以对 wowf 只要求：
- * 形如 v1.2.<n>、DB 段一致，不要求 <n> 完全相等。
+ * 形如 v2.0.<n>，不要求 <n> 完全相等。
  */
 export function versionMatches(id, actualVersions, expected) {
   if (!expected) return true;
   const actual = Array.isArray(actualVersions) ? actualVersions : [actualVersions];
   if (actual.some((v) => normalizeVersion(v) === normalizeVersion(expected))) return true;
   if (id === 'wowf') {
-    const e = /^v1\.2\.(\d+)\s*\+\s*(DB v[\d.]+)/i.exec(expected);
-    if (e) {
-      return actual.some((v) => {
-        const a = /^v1\.2\.(\d+)\s*\+\s*(DB v[\d.]+)/i.exec(v);
-        return a && a[2].toLowerCase() === e[2].toLowerCase();
-      });
-    }
+    const pattern = /^v2\.0\.\d+$/i;
+    return pattern.test(expected) && actual.some((v) => pattern.test(v));
   }
   return false;
 }
@@ -372,47 +361,6 @@ async function checkOpenMapParts(manifest) {
   );
 }
 
-/** 网页百科：线上 manifest 的 outputs 必须与线上文件 sha256 自洽；可选再与本地构建产物逐字节比对 */
-async function checkWikiAssets() {
-  const name = COMPARE_LOCAL ? '/wiki/*.lua 可下载且与清单/本地构建一致' : '/wiki/*.lua 可下载且与清单自洽';
-  let manifest;
-  try {
-    manifest = JSON.parse((await fetchBuf(`${BASE}/wiki/.manifest.json`)).buf.toString('utf8'));
-  } catch (err) {
-    return record(name, false, `.manifest.json 获取失败：${err.message}`);
-  }
-
-  const outputs = Object.keys(manifest.outputs || {});
-  if (outputs.length === 0) return record(name, false, '.manifest.json 的 outputs 为空');
-
-  const problems = [];
-  for (const file of outputs) {
-    try {
-      const { buf } = await fetchBuf(`${BASE}/wiki/${file}`);
-      if (buf.length < 1000) {
-        problems.push(`${file} 只有 ${buf.length} 字节`);
-        continue;
-      }
-      const actual = sha256(buf);
-      if (manifest.outputs[file] !== actual) {
-        problems.push(`${file} sha256 与清单不符`);
-        continue;
-      }
-      if (COMPARE_LOCAL) {
-        const localPath = path.join(LOCAL_WIKI_DIR, file);
-        if (!fs.existsSync(localPath)) {
-          problems.push(`${file} 本地缺少构建产物`);
-        } else if (sha256(fs.readFileSync(localPath)) !== actual) {
-          problems.push(`${file} 与本地构建产物不一致`);
-        }
-      }
-    } catch (err) {
-      problems.push(`${file}: ${err.message}`);
-    }
-  }
-  record(name, problems.length === 0, problems.length ? problems.slice(0, 3).join('; ') : `${outputs.length} 份`);
-}
-
 async function checkDesktopClient() {
   let info;
   try {
@@ -448,7 +396,7 @@ async function checkDesktopClient() {
 
 async function main() {
   console.log(`[Live] 校验 ${BASE}`);
-  console.log(`[Live] 期望清单：${path.relative(ROOT, EXPECT_MANIFEST)}${COMPARE_LOCAL ? '（并比对本地构建产物）' : ''}\n`);
+  console.log(`[Live] 期望清单：${path.relative(ROOT, EXPECT_MANIFEST)}\n`);
 
   if (!fs.existsSync(EXPECT_MANIFEST)) {
     console.error(`[✗] 期望版本清单不存在：${EXPECT_MANIFEST}`);
@@ -463,14 +411,12 @@ async function main() {
   } else {
     await checkOpenMapParts(manifest);
   }
-  await checkWikiAssets();
   await checkDesktopClient();
 
   const failed = checks.filter((c) => !c.ok);
   const summary = {
     base: BASE,
     expectedManifest: path.relative(ROOT, EXPECT_MANIFEST),
-    compareLocal: COMPARE_LOCAL,
     checkedAt: new Date().toISOString(),
     total: checks.length,
     passed: checks.length - failed.length,
