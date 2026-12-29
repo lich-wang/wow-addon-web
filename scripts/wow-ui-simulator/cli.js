@@ -211,6 +211,10 @@ const TESTS = {
             assert(D.maps[p[1]], at .. " 地图未登记")
             assert(p[2] > 0 and p[2] < 100 and p[3] > 0 and p[3] < 100 and p[4], at .. " 坐标无效")
           end
+          for _, r in ipairs(s.refs or {}) do
+            assert(r[1] == "quest" or r[1] == "df", at .. " 引用类型无效")
+            if r[1] == "quest" then assert(D.names.q[r[2]], at .. " 前置任务缺名称 " .. tostring(r[2])) end
+          end
         end
       end
       return true
@@ -249,7 +253,7 @@ const TESTS = {
     for (const [faction, own, other] of [['Alliance', '联盟', '部落'], ['Horde', '部落', '联盟']]) {
       const rt = start('', { faction });
       rt.runSlashCommand('/wowf');
-      const { text } = openChain(rt, '晨之醒者（黎明唤醒者）');
+      const { text } = openChain(rt, '黎明唤醒者');
       assert.ok(text.includes(`取得水球（${own}）`) && !text.includes(`取得水球（${other}）`));
       const pins = openChain(rt, '斯坦恩布莱德之谜').buttons.map((b) => b.text).join('|');
       assert.equal(pins.includes('南海镇交任务'), faction === 'Alliance');
@@ -291,10 +295,32 @@ const TESTS = {
     assert.match(visible(rt).text, /浪中银光\n[^\n]*\n完成/);
     return rt;
   },
+  '前置普通任务可跳转到 Questie 或无限副本手册'() {
+    const rt = start(`
+      TEST_QUESTIE_CALLS = {}
+      QuestieLoader = {
+        ImportModule = function(_, name)
+          if name == "JourneyWindow" then
+            return { OpenLink = function(kind, id) table.insert(TEST_QUESTIE_CALLS, kind .. ":" .. id) end }
+          end
+        end
+      }
+      TEST_DF_OPENED = 0
+      SLASH_DUNGEONSFOREVER1 = "/df"
+      SlashCmdList["DUNGEONSFOREVER"] = function() TEST_DF_OPENED = TEST_DF_OPENED + 1 end
+    `);
+    rt.runSlashCommand('/wowf');
+    openChain(rt, '黎明唤醒者');
+    clickText(rt, 'Questie · 基利斯');
+    check(rt, '#TEST_QUESTIE_CALLS == 1 and TEST_QUESTIE_CALLS[1] == "quest:2721"');
+    clickText(rt, '无限副本手册：厄运之槌');
+    check(rt, 'TEST_DF_OPENED == 1');
+    return rt;
+  },
   '前置任务完成不会误标收集步骤'() {
     const rt = start('', { completedQuests: [3602] });
     rt.runSlashCommand('/wowf');
-    assert.match(openChain(rt, '晨之醒者（黎明唤醒者）').text, /晨之醒者（黎明唤醒者）\n[^\n]*\n0\/14/);
+    assert.match(openChain(rt, '黎明唤醒者').text, /黎明唤醒者\n[^\n]*\n0\/14/);
     return rt;
   },
   '旧存档只保留图标位置，且只提示一次'() {

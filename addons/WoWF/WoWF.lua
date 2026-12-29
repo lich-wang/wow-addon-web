@@ -98,7 +98,17 @@ local STATUS = {
   unsolved = "|cffff9955尚未解开|r",
 }
 local FACTION = { A = "|cff73adfa联盟|r", H = "|cfff2807a部落|r" }
-local CLASS = { HUNTER = "猎人", DRUID = "德鲁伊", MAGE = "法师" }
+local CLASS = {
+  WARRIOR = "战士", PALADIN = "圣骑士", HUNTER = "猎人", ROGUE = "潜行者",
+  PRIEST = "牧师", SHAMAN = "萨满祭司", MAGE = "法师", WARLOCK = "术士", DRUID = "德鲁伊",
+}
+
+local function ClassText(class)
+  if type(class) ~= "table" then return CLASS[class] or tostring(class) end
+  local names = {}
+  for _, c in ipairs(class) do names[#names + 1] = CLASS[c] or tostring(c) end
+  return table.concat(names, "/")
+end
 local nameCache = { n = {}, i = {}, q = {} }
 
 -- 官方名称由客户端异步加载，拿到后缓存；拿不到就用数据文件里的兜底名
@@ -183,6 +193,57 @@ local function Progress(chain)
     if entry.done then done = done + 1 end
   end
   return done, #steps
+end
+
+local function RunSlash(cmd, arg)
+  if not SlashCmdList then return false end
+  local target = string.lower(cmd)
+  for key, handler in pairs(SlashCmdList) do
+    local i = 1
+    while true do
+      local alias = _G["SLASH_" .. key .. i]
+      if not alias then break end
+      if string.lower(alias) == target then
+        return pcall(handler, arg or "")
+      end
+      i = i + 1
+    end
+  end
+  return false
+end
+
+local function OpenQuestieQuest(qid)
+  if BlockedByCombat() then return end
+  if QuestieLoader and QuestieLoader.ImportModule then
+    local okW, jw = pcall(QuestieLoader.ImportModule, QuestieLoader, "JourneyWindow")
+    if okW and type(jw) == "table" and jw.OpenLink and pcall(jw.OpenLink, "quest", qid) then
+      return
+    end
+    local okJ, qj = pcall(QuestieLoader.ImportModule, QuestieLoader, "QuestieJourney")
+    if okJ and type(qj) == "table" and qj.OpenTab and pcall(qj.OpenTab, "search") then
+      Print(string.format("已打开 Questie，请搜索任务「%s」（#%d）。", NameOf("q", qid), qid))
+      return
+    end
+  end
+  if RunSlash("/questie", "journey") then
+    Print(string.format("已打开 Questie，请搜索任务「%s」（#%d）。", NameOf("q", qid), qid))
+    return
+  end
+  Print(string.format("未检测到 Questie，请安装 Questie Forever 查看前置任务「%s」（#%d）。", NameOf("q", qid), qid))
+end
+
+local function OpenHandbook()
+  if BlockedByCombat() then return end
+  if RunSlash("/df") or RunSlash("/dungeonsforever") then return end
+  Print("未检测到无限副本手册（DungeonsForever），请在插件市场安装后重试。")
+end
+
+local function OpenRef(ref)
+  if ref[1] == "quest" then
+    OpenQuestieQuest(ref[2])
+  elseif ref[1] == "df" then
+    OpenHandbook()
+  end
 end
 
 local function OpenPin(pin)
@@ -305,11 +366,40 @@ local function LayoutPins(card, pins, y)
   return used > 0 and y - 28 or y
 end
 
+local function LayoutRefs(card, refs, y)
+  local x, used, faction = CARD_PAD, 0, PlayerFaction()
+  for _, ref in ipairs(refs or {}) do
+    if not ref[3] or ref[3] == faction then
+      used = used + 1
+      local btn = Take(card.refs, used, function()
+        return CreateButton(card, 100, "", function(self) OpenRef(self.ref) end)
+      end)
+      btn.ref = ref
+      if ref[1] == "quest" then
+        local prefix = QuestDone(ref[2]) and "|cff00ff96✓|r " or ""
+        btn:SetText(prefix .. "Questie · " .. NameOf("q", ref[2]))
+      else
+        btn:SetText(ref[2] or "打开无限副本手册")
+      end
+      local width = math.min(btn:GetTextWidth() + 24, DETAIL_WIDTH - CARD_PAD * 2)
+      if x > CARD_PAD and x + width > DETAIL_WIDTH - CARD_PAD then
+        x, y = CARD_PAD, y - 26
+      end
+      btn:SetWidth(width)
+      btn:ClearAllPoints()
+      btn:SetPoint("TOPLEFT", card, "TOPLEFT", x, y)
+      x = x + width + 6
+    end
+  end
+  HideFrom(card.refs, used + 1)
+  return used > 0 and y - 28 or y
+end
+
 local Refresh
 
 local function CreateCard()
   local card = CreatePanel(detail.child, DETAIL_WIDTH, 60)
-  card.pins, card.items = {}, {}
+  card.pins, card.refs, card.items = {}, {}, {}
   card.title = CreateText(card, "GameFontNormal", DETAIL_WIDTH - 120)
   card.title:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD, -9)
   card.body = CreateText(card, "GameFontHighlight", DETAIL_WIDTH - CARD_PAD * 2)
@@ -341,6 +431,7 @@ local function LayoutCard(card, number, entry)
   card.body:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD, y)
   y = y - card.body:GetStringHeight() - 8
   y = LayoutPins(card, step.pins, y)
+  y = LayoutRefs(card, step.refs, y)
   y = LayoutItems(card, card.items, step.items, y)
   card:SetHeight(-y + 2)
 end
@@ -348,7 +439,7 @@ end
 local function RequirementText(chain)
   local parts = { STATUS[chain.status], string.format("%d 级起", chain.level) }
   if chain.faction then parts[#parts + 1] = FACTION[chain.faction] .. "专属" end
-  if chain.class then parts[#parts + 1] = CLASS[chain.class] .. "专属" end
+  if chain.class then parts[#parts + 1] = ClassText(chain.class) .. "专属" end
   if chain.group then parts[#parts + 1] = chain.group end
   return table.concat(parts, "  ·  ")
 end
@@ -398,7 +489,7 @@ function Refresh()
     row.title:SetText((usable and "" or "|cff888888") .. chain.title .. (usable and "" or "|r"))
     local levelColor = chain.level > level and "|cffff5555" or "|cffaaaaaa"
     row.meta:SetText(string.format("%s%d 级|r  %s  %s", levelColor, chain.level, STATUS[chain.status],
-      chain.faction and FACTION[chain.faction] or (chain.class and CLASS[chain.class] or "")))
+      chain.faction and FACTION[chain.faction] or (chain.class and ClassText(chain.class) or "")))
     row.progress:SetText(done == total and "|cff00ff96完成|r" or string.format("%d/%d", done, total))
     row:SetBackdropColor(1, 1, 1, i == selected and 0.18 or 0.05)
   end
@@ -425,6 +516,9 @@ local function LoadNames(chain)
   request(nil, chain.rewards)
   for _, step in ipairs(chain.steps) do
     request(step.q, step.items)
+    for _, ref in ipairs(step.refs or {}) do
+      if ref[1] == "quest" then request(ref[2]) end
+    end
     for _, line in ipairs(step.lines) do
       for kind, id in string.gmatch(line, "{([iq]):(%d+)}") do
         id = tonumber(id)
