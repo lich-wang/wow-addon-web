@@ -220,14 +220,29 @@ const TESTS = {
   '每条任务链都能打开并显示全部步骤'() {
     const rt = start();
     rt.runSlashCommand('/wowf');
-    for (const title of ['低语恐魔的残渣', '浪中银光', '洛丹伦废墟的隐藏首领', '斯坦恩布莱德之谜', '恶性根茎',
-      '海加尔山邮路', '腐化的猫', '晨之醒者（黎明唤醒者）', '石刻钥匙']) {
+    const data = files.find((f) => f.filename === 'HiddenQuests.lua').content;
+    const titles = [...data.matchAll(/^ {6}key = "\w+".*?title = "([^"]+)"/gm)].map((m) => m[1]);
+    assert.ok(titles.length >= 29 && titles.includes('舒适的睡袋') && titles.includes('石刻钥匙'), `只解析到 ${titles.length} 条`);
+    for (const title of titles) {
       const view = openChain(rt, title);
       assert.match(view.text, /1\. /, title);
       assert.doesNotMatch(view.text, /\{[niq]:|#\d/, `${title} 有未替换的名称`);
       captures.push({ label: title, snapshot: view.snap });
     }
     assert.match(openChain(rt, '低语恐魔的残渣').text, /你的阵营无法完成/);
+    return rt;
+  },
+  '重新打开窗口会滚动到上次看的任务链'() {
+    const rt = start('WoWFCharDB = { chain = "stonekey" }');
+    rt.runSlashCommand('/wowf');
+    check(rt, 'WoWFListScroll:GetVerticalScroll() > 0');
+    assert.match(visible(rt).text, /1\. 读烧焦的书页/);
+    return rt;
+  },
+  '睡袋链按任务 ID 显示进度'() {
+    const rt = start('', { completedQuests: [79980] });
+    rt.runSlashCommand('/wowf');
+    assert.match(openChain(rt, '舒适的睡袋').text, /舒适的睡袋\n[^\n]*\n3\/6/);
     return rt;
   },
   '按阵营显示步骤和交任务地点'() {

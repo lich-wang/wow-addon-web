@@ -26,6 +26,8 @@ import {
   Zap,
   HelpCircle,
   Layers,
+  KeyRound,
+  ChevronRight,
 } from 'lucide-react';
 import { GithubIcon } from './icons/GithubIcon';
 import {
@@ -191,6 +193,21 @@ export const AddonMarket: React.FC<AddonMarketProps> = ({
           </button>
         </div>
       )}
+
+      {/* 解谜专题入口：public/secrets/ 静态页，整页跳转 */}
+      <a
+        href="/secrets/"
+        className="group flex items-center gap-3 p-4 rounded-xl bg-slate-900 border border-amber-500/30 hover:border-amber-400 transition-colors"
+      >
+        <KeyRound className="w-6 h-6 shrink-0 text-amber-400" aria-hidden="true" />
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-bold text-amber-200">解谜专题：隐藏任务的背景与未解之谜</span>
+          <span className="block text-xs text-slate-300 mt-0.5">
+            睡袋旅行者、晨之醒者（黎明唤醒者）、申多雷小精灵背后的故事，步骤和坐标见「巫妖王的无限隐藏任务」插件
+          </span>
+        </span>
+        <ChevronRight className="w-4 h-4 shrink-0 text-slate-400 group-hover:text-amber-300" aria-hidden="true" />
+      </a>
 
       {/* Search & Categories Bar */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 p-4 rounded-xl bg-slate-900 border border-slate-800 shadow-lg">
