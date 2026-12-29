@@ -127,6 +127,13 @@ function clickText(rt, label) {
   rt.triggerFrameScript(btn.id, 'OnClick', 'LeftButton');
 }
 
+/** 每个运行时销毁前都要确认没有 Lua 报错 */
+function finish(rt) {
+  const errors = rt.luaErrors;
+  rt.destroy();
+  assert.deepEqual(errors, [], 'Lua 运行时错误');
+}
+
 const chat = (rt) => rt.getSnapshot().chatMessages.map((m) => stripWoWFormatting(m.text)).join('\n');
 const isOpen = (rt) => Object.values(rt.getSnapshot().frames).some((f) => f.name === 'WoWFMainFrame' && f.shown);
 
@@ -233,7 +240,7 @@ const TESTS = {
       assert.equal(pins.includes('南海镇交任务'), faction === 'Alliance');
       assert.equal(pins.includes('塔伦米尔交任务'), faction === 'Horde');
       if (faction === 'Horde') return rt;
-      rt.destroy();
+      finish(rt);
     }
   },
   '点击坐标会设置地图标记'() {
@@ -260,13 +267,28 @@ const TESTS = {
     check(rt, 'WoWFCharDB.marks["root:1"] == nil');
     return rt;
   },
+  '窗口打开时交任务会刷新进度'() {
+    const rt = start();
+    rt.runSlashCommand('/wowf');
+    openChain(rt, '浪中银光');
+    rt.charState.completedQuests.push(86614);
+    rt.callLuaGlobal('__WOW_DISPATCH_EVENT__', 'QUEST_TURNED_IN', 86614);
+    assert.match(visible(rt).text, /浪中银光\n[^\n]*\n完成/);
+    return rt;
+  },
+  '前置任务完成不会误标收集步骤'() {
+    const rt = start('', { completedQuests: [3602] });
+    rt.runSlashCommand('/wowf');
+    assert.match(openChain(rt, '晨之醒者（黎明唤醒者）').text, /晨之醒者（黎明唤醒者）\n[^\n]*\n0\/14/);
+    return rt;
+  },
   '旧存档只保留图标位置，且只提示一次'() {
     const rt = start('WoWFDB = { schema = 2, minimapPos = 90, uiState = { activeTab = 2 } }');
     check(rt, 'WoWFDB.minimapPos == 90 and WoWFDB.uiState == nil and WoWFDB.schema == 3');
     assert.match(chat(rt), /已改为隐藏任务攻略/);
     const again = start('WoWFDB = { schema = 3, minimapPos = 90 }');
     assert.doesNotMatch(chat(again), /已改为/);
-    again.destroy();
+    finish(again);
     return rt;
   },
 };
@@ -275,8 +297,7 @@ let failed = 0;
 for (const [name, run] of Object.entries(TESTS)) {
   try {
     const rt = run();
-    assert.deepEqual(rt.luaErrors, [], 'Lua 运行时错误');
-    rt.destroy();
+    finish(rt);
     console.log(`[✓] ${name}`);
   } catch (err) {
     failed += 1;

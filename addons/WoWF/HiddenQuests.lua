@@ -8,7 +8,7 @@
 -- chain: linear 为 true 时，后面的任务做完即视为前面各步已完成
 --        key, title, level, faction(A/H), class, status(solved/partial/unsolved), group, summary,
 --        rewards(物品 ID), notes, steps
--- step : title, q(任务 ID 或多选一的列表), faction, level, lines, pins({地图, x, y, 说明}), items
+-- step : title, q(交掉即代表本步完成的任务 ID，或多选一的列表；前置任务只写进 lines), faction, level, lines, pins({地图, x, y, 说明}), items
 -- ============================================================================
 
 local MAP = {
@@ -314,7 +314,7 @@ WoWF_HiddenQuests = {
           pins = { { MAP.FERALAS, 58.5, 71.6, "宝库" } },
         },
         {
-          title = "三样材料 ②：深渊微粒", q = 3602, level = 55, items = { 282547 },
+          title = "三样材料 ②：深渊微粒", level = 55, items = { 282547 },
           lines = {
             "完成从「{q:2721}」到「{q:3602}」的任务线，然后与「{n:6134}」对话，不要攻击他。",
             "再打开艾萨拉海底的深渊宝箱，取得「{i:282547}」，建议带水下呼吸。",

@@ -630,7 +630,16 @@ end
 
 local eventFrame = CreateFrame("Frame")
 eventFrame:RegisterEvent("PLAYER_LOGIN")
-eventFrame:SetScript("OnEvent", function()
+eventFrame:RegisterEvent("QUEST_ACCEPTED")
+eventFrame:RegisterEvent("QUEST_REMOVED")
+eventFrame:RegisterEvent("QUEST_TURNED_IN")
+eventFrame:SetScript("OnEvent", function(_, event)
+  if event ~= "PLAYER_LOGIN" then
+    Refresh()
+    -- 完成标记可能比事件晚到，稍后再刷新一次
+    C_Timer.After(1, function() Refresh() end)
+    return
+  end
   MigrateSavedData()
   CreateMinimapButton()
   WarnBrokenSettings()
