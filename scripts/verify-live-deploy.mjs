@@ -263,15 +263,24 @@ async function inspectZip(buf) {
 async function checkSiteEntry() {
   const name = '首页可访问且引用的 JS bundle 可下载';
   try {
-    const { buf } = await fetchBuf(`${BASE}/`);
-    const html = buf.toString('utf8');
-    const src = /<script[^>]+src="([^"]*assets\/[^"]+\.js)"/i.exec(html)?.[1];
-    if (!src) return record(name, false, '首页未引用 assets/*.js');
-    const url = src.startsWith('http') ? src : `${BASE}${src.startsWith('/') ? '' : '/'}${src}`;
-    // assets/* 是内容寻址（文件名带 hash）且 immutable，理论上无需穿透；
-    // 但滚动发布期间旧 HTML 可能指向已删的 bundle，穿透能立刻暴露而不是读到缓存。
-    const { buf: js } = await fetchBuf(url);
-    record(name, js.length > 10000, `${path.basename(src)} ${(js.length / 1024).toFixed(0)} KB`);
+    const result = await retryUntilFresh(async () => {
+      const { buf } = await fetchBuf(`${BASE}/`);
+      const html = buf.toString('utf8');
+      const src = /<script[^>]+src="([^"]*assets\/[^"]+\.js)"/i.exec(html)?.[1];
+      if (!src) return { ok: false, retryable: true, detail: '首页未引用 assets/*.js' };
+      const url = src.startsWith('http') ? src : `${BASE}${src.startsWith('/') ? '' : '/'}${src}`;
+      // 滚动发布期间旧 HTML 可能指向已删的 bundle（命中 SPA fallback 返回 3KB HTML），
+      // 此时通过 retryUntilFresh 换新 nonce 重拉首页与 bundle，等待边缘切换完成。
+      const { buf: js, headers } = await fetchBuf(url);
+      const ct = headers.get('content-type') || '';
+      const isHtml = /^text\/html/i.test(ct);
+      const ok = !isHtml && js.length > 10000;
+      const detail = `${path.basename(src)} ${(js.length / 1024).toFixed(0)} KB${isHtml ? '（命中 HTML fallback）' : ''}`;
+      return { ok, retryable: !ok, detail };
+    });
+    const detail =
+      result.ok && result.attempts > 1 ? `${result.detail}（第 ${result.attempts} 次校验通过）` : result.detail;
+    record(name, result.ok, detail);
   } catch (err) {
     record(name, false, err.message);
   }
