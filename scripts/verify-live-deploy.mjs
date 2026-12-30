@@ -120,6 +120,27 @@ async function fetchWithRetry(url, { method = 'GET', attempts = RETRIES, timeout
   throw lastErr;
 }
 
+/**
+ * Cloudflare Pages 部署刚完成后的 5~30 秒内，边缘回源可能仍短暂命中上一版部署（HTTP 200，
+ * 但版本或 sha256 还是旧包）。对这种「内容过期」错误做指数退避重试，每次重试都会通过
+ * fetchBuf 换新的 cb= nonce；真正损坏的包（如缺 .lua / 非 ZIP）设 retryable=false 立即失败。
+ */
+export async function retryUntilFresh(
+  checkFn,
+  { attempts = RETRIES, baseDelayMs = 2000, maxDelayMs = 15000, sleepFn = sleep } = {}
+) {
+  const maxAttempts = Math.max(1, Number(attempts) || 1);
+  let lastResult;
+  for (let i = 1; i <= maxAttempts; i++) {
+    lastResult = await checkFn(i);
+    if (lastResult.ok || !lastResult.retryable || i === maxAttempts) {
+      return { ...lastResult, attempts: i };
+    }
+    await sleepFn(Math.min(baseDelayMs * 2 ** (i - 1), maxDelayMs));
+  }
+  return { ...lastResult, attempts: maxAttempts };
+}
+
 /** 默认就带穿透：本站资源全部走边缘缓存，裸 URL 不可信 */
 async function fetchBuf(url, opts = {}) {
   const res = await fetchWithRetry(url, { cacheBust: true, ...opts });
@@ -225,7 +246,7 @@ async function inspectZip(buf) {
   const missing = [];
   for (const name of rootTocs) {
     const text = await zip.file(name).async('string');
-    const version = (/^##\s*Version:\s*(.+)$/m.exec(text) || [, ''])[1].trim();
+    const version = (/^##\s*Version:\s*(.+)$/m.exec(text)?.[1] ?? '').trim();
     parsed.push({ name, version });
     const declared = await declaredFilesMissing(zip, names, name, text);
     for (const rel of declared) missing.push(`${name}: ${rel}`);
@@ -263,27 +284,34 @@ async function checkAddonZips(manifest) {
     const expected = manifest[id]?.version || '';
     const expectedHash = String(manifest[id]?.hash || '').toLowerCase();
     try {
-      // fetchBuf 默认带一次性 nonce 穿透边缘缓存；不能用 ?v=<版本>，见 withCacheBuster 注释。
-      const { buf, headers } = await fetchBuf(`${BASE}/addons/${id}.zip`);
-      if (buf.length === 0) throw new Error('响应 0 字节');
-      const ct = headers.get('content-type') || '';
-      if (/^text\/html/i.test(ct)) throw new Error(`返回 HTML 而非 ZIP（content-type=${ct}）`);
+      const result = await retryUntilFresh(async () => {
+        // fetchBuf 默认带一次性 nonce 穿透边缘缓存；不能用 ?v=<版本>，见 withCacheBuster 注释。
+        const { buf, headers } = await fetchBuf(`${BASE}/addons/${id}.zip`);
+        if (buf.length === 0) throw new Error('响应 0 字节');
+        const ct = headers.get('content-type') || '';
+        if (/^text\/html/i.test(ct)) throw new Error(`返回 HTML 而非 ZIP（content-type=${ct}）`);
 
-      const info = await inspectZip(buf);
-      const versionOk = versionMatches(id, info.versions, expected);
-      const actualHash = crypto.createHash('sha256').update(buf).digest('hex');
-      const hashOk = !expectedHash || actualHash === expectedHash;
-      const ok = info.missing.length === 0 && versionOk && hashOk;
+        const info = await inspectZip(buf);
+        const versionOk = versionMatches(id, info.versions, expected);
+        const actualHash = crypto.createHash('sha256').update(buf).digest('hex');
+        const hashOk = !expectedHash || actualHash === expectedHash;
+        const ok = info.missing.length === 0 && versionOk && hashOk;
 
-      let detail = `${(buf.length / 1024 / 1024).toFixed(2)} MiB · ${info.files} 项 · ${info.tocs.length} 个根 TOC`;
-      if (expected && !versionOk) {
-        detail += ` · 期望 ${expected}，包内 ${info.versions.slice(0, 3).join('/') || '(无)'}`;
-      }
-      if (expectedHash && !hashOk) {
-        detail += ` · sha256 ${actualHash.slice(0, 12)}… ≠ 期望 ${expectedHash.slice(0, 12)}…`;
-      }
-      if (info.missing.length) detail += ` · 缺文件 ${info.missing.slice(0, 3).join(', ')}`;
-      record(name, ok, detail);
+        let detail = `${(buf.length / 1024 / 1024).toFixed(2)} MiB · ${info.files} 项 · ${info.tocs.length} 个根 TOC`;
+        if (expected && !versionOk) {
+          detail += ` · 期望 ${expected}，包内 ${info.versions.slice(0, 3).join('/') || '(无)'}`;
+        }
+        if (expectedHash && !hashOk) {
+          detail += ` · sha256 ${actualHash.slice(0, 12)}… ≠ 期望 ${expectedHash.slice(0, 12)}…`;
+        }
+        if (info.missing.length) detail += ` · 缺文件 ${info.missing.slice(0, 3).join(', ')}`;
+        // 仅当包本身完整、只是版本或哈希仍落后于本次构建时重试（等待 Pages 边缘传播）
+        const retryable = info.missing.length === 0 && (!versionOk || !hashOk);
+        return { ok, detail, retryable };
+      });
+      const detail =
+        result.ok && result.attempts > 1 ? `${result.detail}（第 ${result.attempts} 次校验通过）` : result.detail;
+      record(name, result.ok, detail);
     } catch (err) {
       record(name, false, err.message);
     }
@@ -295,28 +323,36 @@ async function checkOpenMapParts(manifest) {
   const expectedEntry = manifest.openmap;
   if (!expectedEntry) return record('openmap 分片可下载', false, '版本清单缺少 openmap');
 
+  const expectedHash = String(expectedEntry.hash || '').toLowerCase();
   let live;
+  let versionOk = false;
+  let hashOk = false;
+  let liveHash = '';
+  let attempts = 1;
   try {
-    // parts.json 是「指向当前版本」的清单，最容易被 4 小时边缘缓存卡住，必须穿透。
-    live = JSON.parse((await fetchBuf(`${BASE}/addons/openmap/parts.json`)).buf.toString('utf8'));
+    const result = await retryUntilFresh(async () => {
+      // parts.json 是「指向当前版本」的清单，最容易被边缘传播延迟卡住，必须穿透并支持重试。
+      const parsed = JSON.parse((await fetchBuf(`${BASE}/addons/openmap/parts.json`)).buf.toString('utf8'));
+      const vOk = !expectedEntry.version || !parsed.version || parsed.version === expectedEntry.version;
+      const lHash = String(parsed.sha256 || '').toLowerCase();
+      const hOk = !expectedHash || expectedHash === lHash;
+      return { ok: vOk && hOk, retryable: !vOk || !hOk, live: parsed, versionOk: vOk, hashOk: hOk, liveHash: lHash };
+    });
+    ({ live, versionOk, hashOk, liveHash, attempts } = result);
   } catch (err) {
     return record('openmap parts.json 可下载', false, err.message);
   }
 
-  const versionOk = !expectedEntry.version || !live.version || live.version === expectedEntry.version;
+  const retryNote = attempts > 1 ? `（第 ${attempts} 次校验通过）` : '';
   record(
     'openmap parts.json 版本一致',
     versionOk,
-    versionOk ? live.version || '(无版本)' : `线上 ${live.version} / 期望 ${expectedEntry.version}`
+    versionOk ? `${live.version || '(无版本)'}${retryNote}` : `线上 ${live.version} / 期望 ${expectedEntry.version}`
   );
-
-  const expectedHash = String(expectedEntry.hash || '').toLowerCase();
-  const liveHash = String(live.sha256 || '').toLowerCase();
-  const hashOk = !expectedHash || expectedHash === liveHash;
   record(
     'openmap parts.json 内容哈希一致',
     hashOk,
-    hashOk ? liveHash.slice(0, 12) + '…' : `线上 ${liveHash.slice(0, 12)}… / 期望 ${expectedHash.slice(0, 12)}…`
+    hashOk ? `${liveHash.slice(0, 12)}…${retryNote}` : `线上 ${liveHash.slice(0, 12)}… / 期望 ${expectedHash.slice(0, 12)}…`
   );
 
   const parts = (Array.isArray(live.parts) ? live.parts : Object.values(live.parts || {})).map(String);
