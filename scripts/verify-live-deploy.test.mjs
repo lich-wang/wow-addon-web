@@ -16,6 +16,7 @@ import {
   declaredFilesMissing,
   nextCacheToken,
   normalizeVersion,
+  retryUntilFresh,
   versionMatches,
   withCacheBuster,
 } from './verify-live-deploy.mjs';
@@ -106,4 +107,49 @@ test('动态占位符没有任何真实文件可匹配时线上校验仍报缺�
     '## Interface: 16001\nInit_[Game].lua\n!Locales\\[TextLocale].lua [AllowLoadTextLocale zhCN]\n'
   );
   assert.deepEqual(missing, ['Init_[Game].lua', '!Locales\\[TextLocale].lua']);
+});
+
+test('CDN 边缘返回旧版本/旧哈希时按指数退避重试，传播完成后通过', async () => {
+  const delays = [];
+  let calls = 0;
+  const res = await retryUntilFresh(
+    async () => {
+      calls += 1;
+      return calls < 3
+        ? { ok: false, retryable: true, detail: `stale #${calls}` }
+        : { ok: true, retryable: false, detail: 'fresh' };
+    },
+    { attempts: 5, baseDelayMs: 1000, maxDelayMs: 10000, sleepFn: async (ms) => delays.push(ms) }
+  );
+  assert.equal(res.ok, true);
+  assert.equal(res.attempts, 3);
+  assert.equal(res.detail, 'fresh');
+  assert.deepEqual(delays, [1000, 2000]);
+});
+
+test('非缓存过期类错误（retryable=false）立即失败，不浪费等待时间', async () => {
+  const delays = [];
+  let calls = 0;
+  const res = await retryUntilFresh(
+    async () => {
+      calls += 1;
+      return { ok: false, retryable: false, detail: 'missing lua' };
+    },
+    { attempts: 5, baseDelayMs: 1000, maxDelayMs: 10000, sleepFn: async (ms) => delays.push(ms) }
+  );
+  assert.equal(res.ok, false);
+  assert.equal(res.attempts, 1);
+  assert.deepEqual(delays, []);
+});
+
+test('重试耗尽后返回最后一次失败结果并受 maxDelayMs 上限约束', async () => {
+  const delays = [];
+  const res = await retryUntilFresh(
+    async (attempt) => ({ ok: false, retryable: true, detail: `still stale #${attempt}` }),
+    { attempts: 4, baseDelayMs: 2000, maxDelayMs: 5000, sleepFn: async (ms) => delays.push(ms) }
+  );
+  assert.equal(res.ok, false);
+  assert.equal(res.attempts, 4);
+  assert.equal(res.detail, 'still stale #4');
+  assert.deepEqual(delays, [2000, 4000, 5000]);
 });
