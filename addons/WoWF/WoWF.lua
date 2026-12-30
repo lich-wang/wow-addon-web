@@ -120,8 +120,19 @@ end
 
 local function NormalizeMacroSlotName(name)
   local trimmed = string.gsub(tostring(name or ""), "^%s*(.-)%s*$", "%1")
-  if trimmed == "" then trimmed = "WoWF_Boss" end
-  return string.sub(trimmed, 1, 16)
+  if trimmed == "" then return "WoWF_Boss" end
+  if #trimmed <= 16 then return trimmed end
+  -- 按 UTF-8 字符边界截断在 16 字节以内，避免把多字节汉字截断成乱码
+  local i, lastEnd = 1, 0
+  while i <= #trimmed do
+    local b = string.byte(trimmed, i)
+    local charLen = (b >= 240 and 4) or (b >= 224 and 3) or (b >= 192 and 2) or 1
+    if i + charLen - 1 > 16 then break end
+    lastEnd = i + charLen - 1
+    i = lastEnd + 1
+  end
+  if lastEnd <= 0 then return "WoWF_Boss" end
+  return string.sub(trimmed, 1, lastEnd)
 end
 
 local function GetBossMacroCode(preset)
@@ -647,13 +658,13 @@ local function DescribeValue(setting, value)
   return "|cffffffff" .. value .. "|r"
 end
 
-local function RefreshMacroPane()
+local function RefreshMacroPane(reloadEditor)
   if not macroPane then return end
   local db = GetBossMacroDB()
   local slotName = NormalizeMacroSlotName(db.macroName)
   local hasSlot = GetMacroIndexByName and (GetMacroIndexByName(slotName) or 0) > 0
   macroPane.toggleBtn:SetText(db.enabled and "自动切换: 开" or "自动切换: 关")
-  if macroPane.nameBox:GetText() ~= slotName then
+  if not (macroPane.nameBox.HasFocus and macroPane.nameBox:HasFocus()) and macroPane.nameBox:GetText() ~= slotName then
     macroPane.nameBox:SetText(slotName)
   end
   macroPane.slotStatus:SetText(hasSlot and "|cff00ff96宏已存在|r" or "|cffff9955未创建宏|r")
@@ -672,8 +683,11 @@ local function RefreshMacroPane()
     local code, isCustom = GetBossMacroCode(preset)
     macroPane.bossTitle:SetText(string.format("%s  |cff888888(%s · %s)|r", preset.boss, preset.subtitle, isCustom and "已编辑" or "预设"))
     macroPane.bossDesc:SetText(preset.desc or "")
-    macroPane.editBox:SetText(code)
-    local len = #code
+    if reloadEditor or macroPane.loadedPresetId ~= preset.id then
+      macroPane.loadedPresetId = preset.id
+      macroPane.editBox:SetText(code)
+    end
+    local len = #(macroPane.editBox:GetText() or "")
     macroPane.byteText:SetText(string.format("%s%d / 255 字节|r", len > 255 and "|cffff5555" or "|cff00ffcc", len))
   end
 end
@@ -687,11 +701,7 @@ local function SetActiveView(view)
   if macroPane then macroPane:SetShown(isMacro) end
   if viewTabQuests then viewTabQuests:SetEnabled(isMacro) end
   if viewTabMacros then viewTabMacros:SetEnabled(not isMacro) end
-  if isMacro then
-    RefreshMacroPane()
-  else
-    Refresh()
-  end
+  Refresh()
 end
 
 function Refresh()
@@ -857,7 +867,7 @@ local function CreateMacroPane(f)
     if row.meta.SetWordWrap then row.meta:SetWordWrap(false) end
     row:SetScript("OnClick", function()
       selectedMacro = i
-      RefreshMacroPane()
+      RefreshMacroPane(true)
     end)
     macroRows[i] = row
   end
@@ -961,9 +971,6 @@ local function CreateMacroPane(f)
   pane.editBox = eb
 
   local function saveCurrent(alsoApply)
-    local db = GetBossMacroDB()
-    local newName = NormalizeMacroSlotName(pane.nameBox:GetText())
-    db.macroName = newName
     local preset = BOSS_MACRO_PRESETS[selectedMacro]
     if not preset then return end
     local txt = string.gsub(pane.editBox:GetText() or "", "\r\n", "\n")
@@ -971,13 +978,19 @@ local function CreateMacroPane(f)
       Print("|cffff5555保存失败：宏内容超过 255 字节上限！|r")
       return
     end
+    local db = GetBossMacroDB()
+    local newName = NormalizeMacroSlotName(pane.nameBox:GetText())
+    db.macroName = newName
+    local effectiveBody
     if txt == "" or txt == preset.code then
       db.overrides[preset.id] = nil
+      effectiveBody = preset.code or ""
     else
       db.overrides[preset.id] = txt
+      effectiveBody = txt
     end
     if alsoApply then
-      local ok, reason = ApplyBossMacroCode(newName, txt, true, preset.boss .. "（" .. preset.subtitle .. "）")
+      local ok, reason = ApplyBossMacroCode(newName, effectiveBody, true, preset.boss .. "（" .. preset.subtitle .. "）")
       if not ok then
         if reason == "combat" then
           Print("|cffff5555战斗中无法写入宏，已保存编辑内容，脱战后再试。|r")
@@ -990,7 +1003,7 @@ local function CreateMacroPane(f)
     else
       Print(string.format("已保存 |cffffd100%s|r 的宏配置（目标宏槽: %s）。", preset.boss, newName))
     end
-    RefreshMacroPane()
+    RefreshMacroPane(true)
   end
 
   local saveBtn = CreateButton(editorPanel, 76, "保存", function() saveCurrent(false) end)
