@@ -5,14 +5,14 @@
     "source": "https://edge.forgecdn.net/files/10563/345/Bagnon-12.1.20.zip"
   },
   "bigwigs": {
-    "version": "v433",
-    "hash": "b9a4b51ae2ff3edbf529815884031537603dc820291fb05dc74f1e1dcac3de31",
-    "source": "https://github.com/BigWigsMods/BigWigs/releases/download/v433/BigWigs-v433.zip + https://github.com/BigWigsMods/BigWigs_Forever/releases/download/v12.1.20/BigWigs_Forever-v12.1.20-forever.zip"
+    "version": "v434",
+    "hash": "59afa7ab2855132700345b3a630f9a13d9ad28253576794fe342ab6be6df506b",
+    "source": "https://github.com/BigWigsMods/BigWigs/releases/download/v434/BigWigs-v434.zip + https://github.com/BigWigsMods/BigWigs_Forever/releases/download/v12.1.21/BigWigs_Forever-v12.1.21-forever.zip"
   },
   "blackthornes-tradeskills": {
-    "version": "v1.90.0",
-    "hash": "8c0ae66c5bb8484c8198886d422b7145b589f70b456b5a51f768642a286fe353",
-    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.90.0/Blackthornes_TS-v1.90.0-forever.zip"
+    "version": "v1.90.1",
+    "hash": "b3ce5e398a2e6f2332d8215fcac334ba98858501e02879e0a5034e60a68cb485",
+    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.90.1/Blackthornes_TS-v1.90.1-forever.zip"
   },
   "chatscrub": {
     "version": "v1.3.2",
@@ -30,9 +30,9 @@
     "source": "https://edge.forgecdn.net/files/10187/926/Details-Details.20261210.15472.172.zip"
   },
   "dungeonsforever": {
-    "version": "v2.3.5",
-    "hash": "b503e26a4497806f3963e3cf63aa83dc35fba818b272837dfd5a5bdc25ee2f39",
-    "source": "https://edge.forgecdn.net/files/10714/791/DungeonsForever2.3.5.zip"
+    "version": "v2.3.7",
+    "hash": "d97ac095ed93b866645bb6447d35f2e9ace71491312f51178738765e925e6a26",
+    "source": "https://edge.forgecdn.net/files/10723/647/DungeonsForever2.3.7.zip"
   },
   "fogger": {
     "version": "v3.4.1",
@@ -50,9 +50,9 @@
     "source": "https://github.com/Ninjaskurk/forever-mouse-tooltip/releases/download/v0.2.0/ForeverMouseTooltip-0.2.0.zip"
   },
   "icehud": {
-    "version": "v1.17.37",
-    "hash": "d713fe579c3b381e34135340eceb106505e6e238b0dfb2031f598a71a20b2a98",
-    "source": "https://github.com/parnic/ice-hud/releases/download/v1.17.37/IceHUD-v1.17.37.zip"
+    "version": "v1.17.38",
+    "hash": "aa1818e04e500f6e8a0ba00ed2618379f9f2466d8ba1f2a845606388c5924f0b",
+    "source": "https://github.com/parnic/ice-hud/releases/download/v1.17.38/IceHUD-v1.17.38.zip"
   },
   "layer-anarchy": {
     "version": "v0.2.9",
