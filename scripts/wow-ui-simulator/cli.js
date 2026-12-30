@@ -249,6 +249,29 @@ const TESTS = {
     assert.match(openChain(rt, '舒适的睡袋').text, /舒适的睡袋\n[^\n]*\n3\/6/);
     return rt;
   },
+  '带任务 ID 的步骤显示任务 ID，已完成步骤自动折叠并可手动展开'() {
+    const rt = start('', { completedQuests: [93450] });
+    rt.runSlashCommand('/wowf');
+    const view = openChain(rt, '幽灵太刀（武士刀）');
+    // 标题中始终展示任务 ID（折叠态也能看到）
+    assert.match(view.text, /\[任务ID: 93644\]/);
+    assert.match(view.text, /\[任务ID: 93450\]/);
+    assert.match(view.text, /\[任务ID: 93546\]/);
+    assert.match(view.text, /\[任务ID: 96060\]/);
+    // 未完成步骤保持展开并显示任务 ID 与状态
+    assert.match(view.text, /任务：鬼铁矿石 \(ID: 93546 · 未完成\)/);
+    // 已完成的前两步自动折叠（正文隐藏，提供「展开」按钮）
+    assert.ok(!view.text.includes('务必把剑留在背包里'), '已完成的第 2 步应自动折叠隐藏正文');
+    assert.equal(view.buttons.filter((b) => b.text === '展开').length, 2, '前两步均应显示「展开」按钮');
+    // 点击「展开」可临时展开已完成步骤，再点击「收起」重新折叠
+    clickText(rt, '展开');
+    const expanded = visible(rt);
+    assert.match(expanded.text, /任务：残破日志 \(ID: 93644 · 未完成\)/);
+    assert.ok(expanded.buttons.some((b) => b.text === '收起'), '展开后应显示「收起」按钮');
+    clickText(rt, '收起');
+    assert.ok(!visible(rt).text.includes('白骨之谷一带'), '点击「收起」后应重新折叠');
+    return rt;
+  },
   '按阵营显示步骤和交任务地点'() {
     for (const [faction, own, other] of [['Alliance', '联盟', '部落'], ['Horde', '部落', '联盟']]) {
       const rt = start('', { faction });
