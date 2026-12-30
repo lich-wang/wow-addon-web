@@ -50,6 +50,8 @@ C_Map.GetMapInfo = function() return nil end
 C_Map.OpenWorldMap = function(id) TEST_MAP = id end
 function CreateVector2D(x, y) return { x = x, y = y } end
 function InCombatLockdown() return TEST_COMBAT == true end
+TEST_SAY = {}
+function SendChatMessage(msg, chatType) table.insert(TEST_SAY, { msg = msg, chatType = chatType }) end
 `;
 
 const files = await loadFiles();
@@ -356,6 +358,26 @@ const TESTS = {
     const mig = start('WoWFDB = { schema = 3 }; WoWFCharDB = { marks = { ["dawnwaker:2"] = true } }');
     check(mig, 'WoWFCharDB.marks["dawnwaker:1"] == true and WoWFCharDB.marks["dawnwaker:2"] == nil and WoWFCharDB.markSchema == 2');
     finish(mig);
+    return rt;
+  },
+  'Boss 攻略页支持一键 /s 说出且每条不超过 255 字节'() {
+    const rt = start();
+    rt.runSlashCommand('/wowf guide');
+    assert.ok(isOpen(rt));
+    const view = visible(rt);
+    assert.match(view.text, /寒嚎/);
+    assert.match(view.text, /瓦塔拉克公爵/);
+    // 点击单条「/s 说出」
+    clickText(rt, '/s 说出');
+    check(rt, '#TEST_SAY == 1 and TEST_SAY[1].chatType == "SAY" and #TEST_SAY[1].msg <= 255');
+    // 切换到黑上召唤公爵并点击「/s 全部喊出」
+    const { snap, buttons } = visible(rt);
+    const dukeRow = buttons.find((b) => b.fontStrings.length === 2 && rowTitle(snap, b) === '瓦塔拉克公爵');
+    assert.ok(dukeRow, '攻略列表里找不到瓦塔拉克公爵');
+    rt.triggerFrameScript(dukeRow.id, 'OnClick', 'LeftButton');
+    clickText(rt, '/s 全部喊出');
+    check(rt, '#TEST_SAY == 5 and TEST_SAY[2].chatType == "SAY" and TEST_SAY[5].chatType == "SAY"');
+    check(rt, '(function() for _, s in ipairs(TEST_SAY) do assert(#s.msg <= 255, "超长: " .. #s.msg) end return true end)()');
     return rt;
   },
 };
