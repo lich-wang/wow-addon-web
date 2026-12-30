@@ -101,6 +101,103 @@ local BOSS_MACRO_PRESETS = {
   },
 }
 
+-- 团队速讲 Boss 攻略：点击单条「/s 说出」或「/s 全部喊出」直接通过 SAY 发送到聊天
+local BOSS_GUIDES = {
+  {
+    id = "chillhowl",
+    dungeon = "深穴 · 老一",
+    boss = "寒嚎",
+    lines = {
+      "【深穴老1 寒嚎】远程分散躲雪球与冰刺，近战贴背面输出。",
+      "【深穴老1 寒嚎】Boss吸人到脚下后所有人立刻向外跑离冰圈，切勿贪读条。",
+      "【深穴老1 寒嚎】T叠霜寒重击高层（15层+）开减伤或要防骑牺牲，治疗稳住T血。",
+    },
+  },
+  {
+    id = "tangleclaw",
+    dungeon = "深穴 · 老二",
+    boss = "长者纠爪",
+    lines = {
+      "【深穴老2 长者纠爪】全团分散站位防闪电链连劈。",
+      "【深穴老2 长者纠爪】转火顺序：水牢/水球 > 火图腾 > 水/风/土图腾 > Boss，出图腾和水牢第一时间转火！",
+    },
+  },
+  {
+    id = "khalith",
+    dungeon = "深穴 · 老三",
+    boss = "恐网者卡利斯",
+    lines = {
+      "【深穴老3 恐网者卡利斯】队友被蛛网裹成茧时，全团立刻转火打茧救人！",
+      "【深穴老3 恐网者卡利斯】被小蜘蛛点名往没网的空地风筝，T拉稳大蜘蛛即可。",
+    },
+  },
+  {
+    id = "well_of_sorrow",
+    dungeon = "深穴 · 老四",
+    boss = "悲伤之井",
+    lines = {
+      "【深穴老4 悲伤之井】中泪滴点名立刻散开，全团优先转火泪滴软泥（踩绿水消层）。",
+      "【深穴老4 悲伤之井】Boss读条「洪流」前，治疗务必把全团血线抬满。",
+    },
+  },
+  {
+    id = "amethrax",
+    dungeon = "深穴 · 老五",
+    boss = "阿梅斯拉克斯",
+    lines = {
+      "【深穴老5 阿梅斯拉克斯】T沿外圈带位，全团严禁站Boss正面防直线喷射。",
+      "【深穴老5 阿梅斯拉克斯】出紫水晶区域全团立刻撤离；击退后T第一时间接回仇恨。",
+    },
+  },
+  {
+    id = "delinar",
+    dungeon = "深穴 · 老六",
+    boss = "德利纳尔·歌木",
+    lines = {
+      "【深穴老6 德利纳尔·歌木】远程保持合理间距，及时躲开地面蔓延的藤蔓与自然AOE。",
+      "【深穴老6 德利纳尔·歌木】高伤害阶段治疗交减伤稳住全团血线，按节奏压本体。",
+    },
+  },
+  {
+    id = "twins",
+    dungeon = "深穴 · 老七双子",
+    boss = "拉弗斯与达莉莎",
+    lines = {
+      "【深穴老7 双子】两只Boss必须同步压低血线，避免先打死一只导致另一只狂暴。",
+      "【深穴老7 双子】全程保持致死/减疗效果不断，T拉稳双目标仇恨。",
+    },
+  },
+  {
+    id = "sonia",
+    dungeon = "深穴 · 老八尾王",
+    boss = "索尼娅·暗影之谷",
+    lines = {
+      "【深穴老8 索尼娅】P1/P2躲好地面暗影圈与点名，稳步压血至25%。",
+      "【深穴老8 索尼娅】25%进黑暗阶段出高伤法系小怪+无敌分身射暗影球：嗜血/大招全留这里RUSH，吃暗抗药水+交团队减伤！",
+    },
+  },
+  {
+    id = "umbrinoth",
+    dungeon = "深穴 · 隐藏老九",
+    boss = "乌姆布里诺斯",
+    lines = {
+      "【深穴隐藏老9 乌姆布里诺斯】击败老8后对其尸体复活触发；硬狂暴约8分30秒，DPS压力极大。",
+      "【深穴隐藏老9 乌姆布里诺斯】躲好混乱之雨/虚空撕裂与点名印记，优先清小鬼/地狱火；有「拉文洛克的战角」可召NPC吃急速光环。",
+    },
+  },
+  {
+    id = "valthalak",
+    dungeon = "黑上 · 召唤公爵",
+    boss = "瓦塔拉克公爵",
+    lines = {
+      "【黑上 瓦塔拉克公爵】战前清光比斯巨兽及大厅小怪；全团加暗抗并严格分散（防暗影之怒连跳增伤并给Boss回血），治疗备好大蓝。",
+      "【黑上 瓦塔拉克公爵】P1(100%-40%)：Boss不抽治疗蓝，但我们要抽Boss蓝！猎人蝰蛇/牧师烧蓝/术士吸蓝控干Boss蓝，战士保持致死。",
+      "【黑上 瓦塔拉克公爵】P1核心：Boss定期召2只低血影子锁人（10秒秒杀并变新影子，可晕断），影子一出所有DPS立刻停Boss瞬间秒掉！",
+      "【黑上 瓦塔拉克公爵】P2(40%以下)：不再出影子但攻速大增，全团爆发RUSH；切勿减员（死人Boss回血），打完对尸体用「瓦塔拉克的饰品」！",
+    },
+  },
+}
+
 local function GetBossMacroDB()
   WoWFDB = WoWFDB or {}
   if type(WoWFDB.bossMacros) ~= "table" then
@@ -454,10 +551,10 @@ local ROW_WIDTH, ROW_STEP = LIST_WIDTH - 24, 48 -- 右侧留给滚动条
 local DETAIL_WIDTH = FRAME_WIDTH - PADDING * 2 - LIST_WIDTH - 10 - 24
 local CARD_PAD = 10
 
-local mainFrame, detail, list, macroPane
-local settingRows, chainRows, cards, macroRows = {}, {}, {}, {}
-local selected, selectedMacro, activeView = 1, 1, "quests"
-local viewTabQuests, viewTabMacros
+local mainFrame, detail, list, macroPane, guidePane
+local settingRows, chainRows, cards, macroRows, guideRows, guideCards = {}, {}, {}, {}, {}, {}
+local selected, selectedMacro, selectedGuide, activeView = 1, 1, 1, "quests"
+local viewTabQuests, viewTabGuides, viewTabMacros
 
 local function CreatePanel(parent, width, height)
   local panel = CreateFrame("Frame", nil, parent, "BackdropTemplate")
@@ -744,15 +841,71 @@ local function RefreshMacroPane(reloadEditor)
   end
 end
 
+local function SayLine(text)
+  if type(text) ~= "string" or text == "" then return end
+  if SendChatMessage then
+    pcall(SendChatMessage, text, "SAY")
+  else
+    Print("/s " .. text)
+  end
+end
+
+local function CreateGuideLineCard()
+  local cardW = FRAME_WIDTH - PADDING * 2 - LIST_WIDTH - 10 - 24
+  local card = CreatePanel(guidePane.detail.child, cardW, 44)
+  card.text = CreateText(card, "GameFontHighlight", cardW - 92)
+  card.text:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD, -9)
+  card.text:SetSpacing(3)
+  card.sayBtn = CreateButton(card, 72, "/s 说出", function()
+    if card.lineText then SayLine(card.lineText) end
+  end)
+  card.sayBtn:SetPoint("TOPRIGHT", card, "TOPRIGHT", -6, -6)
+  return card
+end
+
+local function RefreshGuidePane()
+  if not guidePane then return end
+  for i, row in ipairs(guideRows) do
+    local g = row.guide
+    row.title:SetText(g.boss)
+    row.meta:SetText(string.format("%s · %d 条", g.dungeon, #g.lines))
+    row:SetBackdropColor(1, 1, 1, i == selectedGuide and 0.18 or 0.05)
+  end
+  local guide = BOSS_GUIDES[selectedGuide] or BOSS_GUIDES[1]
+  if not guide then return end
+  guidePane.bossTitle:SetText(string.format("%s  |cff888888(%s)|r", guide.boss, guide.dungeon))
+  local y = 0
+  for i, line in ipairs(guide.lines) do
+    local card = Take(guideCards, i, CreateGuideLineCard)
+    card.lineText = line
+    card.text:SetText(string.format("|cff00ffcc%d.|r %s", i, line))
+    local h = math.max(36, card.text:GetStringHeight() + 18)
+    card:SetHeight(h)
+    card:ClearAllPoints()
+    card:SetPoint("TOPLEFT", guidePane.detail.child, "TOPLEFT", 0, y)
+    y = y - h - 6
+  end
+  HideFrom(guideCards, #guide.lines + 1)
+  guidePane.detail.child:SetHeight(math.max(1, -y))
+end
+
 local function SetActiveView(view)
-  activeView = (view == "macros") and "macros" or "quests"
+  if view == "macros" or view == "guides" then
+    activeView = view
+  else
+    activeView = "quests"
+  end
   if not mainFrame then return end
-  local isMacro = (activeView == "macros")
-  if list then list:SetShown(not isMacro) end
-  if detail then detail:SetShown(not isMacro) end
-  if macroPane then macroPane:SetShown(isMacro) end
-  if viewTabQuests then viewTabQuests:SetEnabled(isMacro) end
-  if viewTabMacros then viewTabMacros:SetEnabled(not isMacro) end
+  local isQuests = (activeView == "quests")
+  local isGuides = (activeView == "guides")
+  local isMacros = (activeView == "macros")
+  if list then list:SetShown(isQuests) end
+  if detail then detail:SetShown(isQuests) end
+  if guidePane then guidePane:SetShown(isGuides) end
+  if macroPane then macroPane:SetShown(isMacros) end
+  if viewTabQuests then viewTabQuests:SetEnabled(not isQuests) end
+  if viewTabGuides then viewTabGuides:SetEnabled(not isGuides) end
+  if viewTabMacros then viewTabMacros:SetEnabled(not isMacros) end
   Refresh()
 end
 
@@ -760,6 +913,8 @@ function Refresh()
   if not mainFrame or not mainFrame:IsShown() then return end
   if activeView == "macros" then
     RefreshMacroPane()
+  elseif activeView == "guides" then
+    RefreshGuidePane()
   else
     local faction, level = PlayerFaction(), UnitLevel("player") or 1
     for i, row in ipairs(chainRows) do
@@ -1074,6 +1229,71 @@ local function CreateMacroPane(f)
   resetBtn:SetPoint("LEFT", applyBtn, "RIGHT", 8, 0)
 end
 
+local function CreateGuidePane(f)
+  local totalW = FRAME_WIDTH - PADDING * 2
+  local rightW = totalW - LIST_WIDTH - 10
+  local pane = CreateFrame("Frame", nil, f)
+  pane:SetSize(totalW, PANE_HEIGHT)
+  pane:SetPoint("TOPLEFT", f, "TOPLEFT", PADDING, -42)
+  pane:Hide()
+  guidePane = pane
+
+  local gList = CreateFrame("ScrollFrame", "WoWFGuideListScroll", pane, "UIPanelScrollFrameTemplate")
+  gList:SetSize(ROW_WIDTH, PANE_HEIGHT)
+  gList:SetPoint("TOPLEFT", pane, "TOPLEFT", 0, 0)
+  gList.child = CreateFrame("Frame", nil, gList)
+  gList.child:SetSize(ROW_WIDTH, #BOSS_GUIDES * ROW_STEP)
+  gList:SetScrollChild(gList.child)
+  for i, guide in ipairs(BOSS_GUIDES) do
+    local row = CreateFrame("Button", nil, gList.child, "BackdropTemplate")
+    row:SetSize(ROW_WIDTH, 44)
+    row:SetPoint("TOPLEFT", gList.child, "TOPLEFT", 0, -(i - 1) * ROW_STEP)
+    row:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8" })
+    row.guide = guide
+    row.title = CreateText(row, "GameFontNormal", ROW_WIDTH - 16)
+    row.title:SetPoint("TOPLEFT", row, "TOPLEFT", 8, -7)
+    row.meta = CreateText(row, "GameFontHighlightSmall", ROW_WIDTH - 16)
+    row.meta:SetPoint("TOPLEFT", row, "TOPLEFT", 8, -26)
+    if row.meta.SetWordWrap then row.meta:SetWordWrap(false) end
+    row:SetScript("OnClick", function()
+      selectedGuide = i
+      pane.detail:SetVerticalScroll(0)
+      RefreshGuidePane()
+    end)
+    guideRows[i] = row
+  end
+
+  local right = CreateFrame("Frame", nil, pane)
+  right:SetSize(rightW, PANE_HEIGHT)
+  right:SetPoint("TOPLEFT", pane, "TOPLEFT", LIST_WIDTH + 10, 0)
+
+  local topBar = CreatePanel(right, rightW, 56)
+  topBar:SetPoint("TOPLEFT", right, "TOPLEFT", 0, 0)
+
+  local bossTitle = CreateText(topBar, "GameFontNormalLarge", rightW - 130)
+  bossTitle:SetPoint("TOPLEFT", topBar, "TOPLEFT", CARD_PAD, -8)
+  pane.bossTitle = bossTitle
+
+  local sayAllBtn = CreateButton(topBar, 104, "/s 全部喊出", function()
+    local guide = BOSS_GUIDES[selectedGuide]
+    if not guide then return end
+    for _, line in ipairs(guide.lines) do SayLine(line) end
+  end)
+  sayAllBtn:SetPoint("TOPRIGHT", topBar, "TOPRIGHT", -8, -8)
+
+  local hint = CreateText(topBar, "GameFontHighlightSmall", rightW - 16)
+  hint:SetPoint("TOPLEFT", topBar, "TOPLEFT", CARD_PAD, -32)
+  hint:SetText("|cff99ccee点击单条「/s 说出」或右上角「/s 全部喊出」，直接用白字说给队友看。|r")
+
+  local gDetail = CreateFrame("ScrollFrame", "WoWFGuideDetailScroll", right, "UIPanelScrollFrameTemplate")
+  gDetail:SetSize(rightW - 24, PANE_HEIGHT - 64)
+  gDetail:SetPoint("TOPLEFT", topBar, "BOTTOMLEFT", 0, -8)
+  gDetail.child = CreateFrame("Frame", nil, gDetail)
+  gDetail.child:SetSize(rightW - 24, PANE_HEIGHT - 64)
+  gDetail:SetScrollChild(gDetail.child)
+  pane.detail = gDetail
+end
+
 local function CreateMainWindow()
   local f = CreateFrame("Frame", "WoWFMainFrame", UIParent, "BackdropTemplate")
   f:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
@@ -1104,21 +1324,24 @@ local function CreateMainWindow()
 
   viewTabMacros = CreateButton(f, 96, "Boss 动态宏", function() SetActiveView("macros") end)
   viewTabMacros:SetPoint("TOPRIGHT", f, "TOPRIGHT", -34, -9)
+  viewTabGuides = CreateButton(f, 84, "Boss 攻略", function() SetActiveView("guides") end)
+  viewTabGuides:SetPoint("RIGHT", viewTabMacros, "LEFT", -6, 0)
   viewTabQuests = CreateButton(f, 84, "隐藏任务", function() SetActiveView("quests") end)
-  viewTabQuests:SetPoint("RIGHT", viewTabMacros, "LEFT", -6, 0)
+  viewTabQuests:SetPoint("RIGHT", viewTabGuides, "LEFT", -6, 0)
 
   f:Hide()
   mainFrame = f
   CreateChainList(f)
   CreateDetail(f)
+  CreateGuidePane(f)
   CreateMacroPane(f)
   CreateSettings(f, -42 - PANE_HEIGHT - 10)
   for i, chain in ipairs(DATA.chains) do
     if chain.key == WoWFCharDB.chain then selected = i end
   end
   f:SetScript("OnShow", function()
-    if activeView == "macros" then
-      SetActiveView("macros")
+    if activeView == "macros" or activeView == "guides" then
+      SetActiveView(activeView)
       return
     end
     -- 打开时让上次看的任务链留在列表可见范围内
@@ -1133,7 +1356,7 @@ end
 local function ToggleMainWindow(view)
   if not mainFrame then CreateMainWindow() end
   if view then
-    activeView = (view == "macros") and "macros" or "quests"
+    activeView = (view == "macros" or view == "guides") and view or "quests"
     mainFrame:Show()
     SetActiveView(activeView)
     return
@@ -1252,6 +1475,8 @@ SlashCmdList["WOWF"] = function(msg)
   local cmd = string.lower(string.gsub(msg or "", "^%s*(.-)%s*$", "%1"))
   if cmd == "macro" or cmd == "macros" or cmd == "boss" then
     ToggleMainWindow("macros")
+  elseif cmd == "guide" or cmd == "guides" or cmd == "say" then
+    ToggleMainWindow("guides")
   else
     ToggleMainWindow()
   end
