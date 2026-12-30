@@ -10,9 +10,9 @@
     "source": "https://github.com/BigWigsMods/BigWigs/releases/download/v434/BigWigs-v434.zip + https://github.com/BigWigsMods/BigWigs_Forever/releases/download/v12.1.21/BigWigs_Forever-v12.1.21-forever.zip"
   },
   "blackthornes-tradeskills": {
-    "version": "v1.90.1",
-    "hash": "b3ce5e398a2e6f2332d8215fcac334ba98858501e02879e0a5034e60a68cb485",
-    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.90.1/Blackthornes_TS-v1.90.1-forever.zip"
+    "version": "v1.90.2",
+    "hash": "96314b75e8a75b7bcbfd6bf6871c211c100b489c2b31afd94bf5da210c575d37",
+    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.90.2/Blackthornes_TS-v1.90.2-forever.zip"
   },
   "chatscrub": {
     "version": "v1.3.2",
@@ -30,9 +30,9 @@
     "source": "https://edge.forgecdn.net/files/10187/926/Details-Details.20261210.15472.172.zip"
   },
   "dungeonsforever": {
-    "version": "v2.3.7",
-    "hash": "d97ac095ed93b866645bb6447d35f2e9ace71491312f51178738765e925e6a26",
-    "source": "https://edge.forgecdn.net/files/10723/647/DungeonsForever2.3.7.zip"
+    "version": "v2.3.9",
+    "hash": "ff4e18864bd3edbcdb6273e0eb9e7ee23f8e59e47c30c2a82c53d36ac95d6592",
+    "source": "https://edge.forgecdn.net/files/10738/585/DungeonsForever2.3.9.zip"
   },
   "fogger": {
     "version": "v3.4.1",
@@ -40,9 +40,9 @@
     "source": "https://edge.forgecdn.net/files/10325/820/Fogger-3.4.1.zip"
   },
   "forever-cleanse": {
-    "version": "v0.4.1",
-    "hash": "1c24d7fab372323b84b4e84ef56ba4e2774aec709a44acf5651b35fd2e6f2240",
-    "source": "https://edge.forgecdn.net/files/9877/964/ForeverCleanse.zip"
+    "version": "v0.4.2",
+    "hash": "21b75dbc5cdc0682bb6d179936e48b26e35cd163f92f193f5a6505b1068bfaed",
+    "source": "https://edge.forgecdn.net/files/10742/868/ForeverCleanse.zip"
   },
   "forever-mouse-tooltip": {
     "version": "v0.2.0",
@@ -75,9 +75,9 @@
     "source": "https://edge.forgecdn.net/files/10672/398/Questie-v12.23.0.zip + https://github.com/Questie/QuestieDB/releases/download/v1.1.19/QuestieDB-1.1.19-Forever.zip"
   },
   "sbf": {
-    "version": "2026.12.17.1",
-    "hash": "993446e2814c52d2e9e649e9ebb05aaa25697550c2dfce8203bff2ab64193795",
-    "source": "https://github.com/Goblin-Engineering-Company/SBF/releases/download/2026.12.17.1/SBF-2026.12.17.1.zip"
+    "version": "2026.12.29.1",
+    "hash": "c2a75efbe0bcbd9e1ff34867012b8e128e4d45901028ea14e6410ce9b1b64f59",
+    "source": "https://github.com/Goblin-Engineering-Company/SBF/releases/download/2026.12.29.1/SBF-2026.12.29.1.zip"
   },
   "spellactivationoverlay": {
     "version": "v3.2.5",
@@ -105,8 +105,8 @@
     "source": "https://edge.forgecdn.net/files/9964/66/TomTom-v4.5.0-release.zip"
   },
   "wowf": {
-    "version": "v2.0.73",
-    "hash": "ca40abe05e7e3c1553ce82ebeceef7524464221ebe4883091a347540b1b8cd07",
+    "version": "v2.0.78",
+    "hash": "75bd667266a845ebf80b00093fcc4cde40598246a6cdbb7d541ffa67d84d5b4d",
     "source": "addons/WoWF"
   }
 }
