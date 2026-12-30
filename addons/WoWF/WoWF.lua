@@ -31,6 +31,173 @@ local function Print(msg)
 end
 
 -- ============================================================================
+-- Boss 动态宏：内置深穴预设，允许用户编辑，脱战按当前目标自动切换单个宏内容
+-- ============================================================================
+
+local BOSS_MACRO_PRESETS = {
+  {
+    id = "chillhowl",
+    boss = "寒嚎",
+    subtitle = "深穴老一",
+    triggers = { "chillhowl", "寒嚎" },
+    desc = "跑完吸人/躲雪球后一键重新锁定寒嚎，避免误切到尸体或友方目标。",
+    code = table.concat({
+      "/cleartarget [noharm][dead]",
+      "/tar [noharm][dead] Chillhowl",
+    }, "\n"),
+  },
+  {
+    id = "tangleclaw",
+    boss = "长者纠爪",
+    subtitle = "深穴老二",
+    triggers = { "elder tangleclaw", "tangleclaw", "长者纠爪", "纠爪" },
+    desc = "法师输出优先级：水球(Crushing Waters) → 火图腾 → 水图腾 → 风图腾 → 土图腾，自动跳过尸体与友方萨满图腾。",
+    code = table.concat({
+      "/cleartarget",
+      "/tar Crushing Waters",
+      "/tar [noharm][dead] Fire Totem",
+      "/tar [noharm][dead] Water Totem",
+      "/tar [noharm][dead] Wind Totem",
+      "/tar [noharm][dead] Earth Totem",
+      "/cleartarget [noharm][dead]",
+    }, "\n"),
+  },
+  {
+    id = "khalith",
+    boss = "恐网者卡利斯",
+    subtitle = "深穴老三",
+    triggers = { "broodweaver arrax", "khalith the dreadspinner", "arrax", "khalith", "恐网者", "阿拉克斯", "卡利斯" },
+    desc = "优先转火蛛网茧(Coiled Gallows)救人；场上无茧时自动切回大蜘蛛 Arrax。",
+    code = table.concat({
+      "/cleartarget",
+      "/tar Coiled Gallows",
+      "/tar [noharm][dead] Arrax",
+      "/cleartarget [noharm][dead]",
+    }, "\n"),
+  },
+  {
+    id = "well_of_sorrow",
+    boss = "悲伤之井",
+    subtitle = "深穴老四",
+    triggers = { "well of sorrow", "悲伤之井", "悲恸之井" },
+    desc = "优先转火泪滴软泥(Corrupted Tear)铺绿水消层；场上无软泥时自动切回 Boss。",
+    code = table.concat({
+      "/cleartarget",
+      "/tar Corrupted Tear",
+      "/tar [noharm][dead] Well of Sorrow",
+      "/cleartarget [noharm][dead]",
+    }, "\n"),
+  },
+  {
+    id = "amethrax",
+    boss = "阿梅斯拉克斯",
+    subtitle = "深穴老五",
+    triggers = { "amethrax", "阿梅斯拉克斯" },
+    desc = "沿墙带位/躲避正面技能后一键重新锁定阿梅斯拉克斯。",
+    code = table.concat({
+      "/cleartarget [noharm][dead]",
+      "/tar [noharm][dead] Amethrax",
+    }, "\n"),
+  },
+}
+
+local function GetBossMacroDB()
+  WoWFDB = WoWFDB or {}
+  if type(WoWFDB.bossMacros) ~= "table" then
+    WoWFDB.bossMacros = {}
+  end
+  local db = WoWFDB.bossMacros
+  if db.enabled == nil then db.enabled = true end
+  if db.notify == nil then db.notify = true end
+  if type(db.macroName) ~= "string" or string.gsub(db.macroName, "%s+", "") == "" then
+    db.macroName = "WoWF_Boss"
+  end
+  if type(db.overrides) ~= "table" then
+    db.overrides = {}
+  end
+  return db
+end
+
+local function NormalizeMacroSlotName(name)
+  local trimmed = string.gsub(tostring(name or ""), "^%s*(.-)%s*$", "%1")
+  if trimmed == "" then trimmed = "WoWF_Boss" end
+  return string.sub(trimmed, 1, 16)
+end
+
+local function GetBossMacroCode(preset)
+  local db = GetBossMacroDB()
+  local custom = db.overrides[preset.id]
+  if type(custom) == "string" and custom ~= "" then
+    return custom, true
+  end
+  return preset.code or "", false
+end
+
+local function MatchBossMacroPreset(unitName)
+  if type(unitName) ~= "string" or unitName == "" then return nil end
+  local lower = string.lower(unitName)
+  for _, preset in ipairs(BOSS_MACRO_PRESETS) do
+    for _, trigger in ipairs(preset.triggers or {}) do
+      if string.find(lower, trigger, 1, true) then
+        return preset
+      end
+    end
+  end
+  return nil
+end
+
+local function ApplyBossMacroCode(macroName, macroCode, allowCreate, label)
+  if InCombatLockdown and InCombatLockdown() then
+    return false, "combat"
+  end
+  if not (GetMacroIndexByName and EditMacro) then
+    return false, "api"
+  end
+  local shortName = NormalizeMacroSlotName(macroName)
+  local code = tostring(macroCode or "")
+  if #code > 255 then
+    return false, "too_long"
+  end
+  local existingIdx = GetMacroIndexByName(shortName)
+  if existingIdx and existingIdx > 0 then
+    local curBody = GetMacroBody and GetMacroBody(existingIdx) or nil
+    if curBody == code then
+      return true, "unchanged"
+    end
+    EditMacro(existingIdx, shortName, "INV_Misc_QuestionMark", code)
+    if label and GetBossMacroDB().notify then
+      Print(string.format("动态宏 |cffffd100[%s]|r 已切换 → |cff00ff96%s|r", shortName, label))
+    end
+    return true, "updated"
+  elseif allowCreate and CreateMacro then
+    local _, numChar = 0, 0
+    if GetNumMacros then
+      _, numChar = GetNumMacros()
+    end
+    local perChar = (numChar and numChar < 18) and 1 or nil
+    local ok, idx = pcall(CreateMacro, shortName, "INV_Misc_QuestionMark", code, perChar)
+    if ok and idx then
+      Print(string.format("已创建动态宏 |cffffd100[%s]|r（输入 |cffffd100/macro|r 拖到动作条即可）。", shortName))
+      return true, "created"
+    end
+    return false, "create_failed"
+  end
+  return false, "missing"
+end
+
+local function TryAutoSwitchBossMacro()
+  local db = GetBossMacroDB()
+  if not db.enabled then return end
+  if InCombatLockdown and InCombatLockdown() then return end
+  if not (UnitExists and UnitName and UnitExists("target")) then return end
+  if UnitIsPlayer and UnitIsPlayer("target") then return end
+  local preset = MatchBossMacroPreset(UnitName("target"))
+  if not preset then return end
+  local code = GetBossMacroCode(preset)
+  ApplyBossMacroCode(db.macroName, code, false, preset.boss .. "（" .. preset.subtitle .. "）")
+end
+
+-- ============================================================================
 -- CVar 读写
 -- ============================================================================
 
@@ -276,9 +443,10 @@ local ROW_WIDTH, ROW_STEP = LIST_WIDTH - 24, 48 -- 右侧留给滚动条
 local DETAIL_WIDTH = FRAME_WIDTH - PADDING * 2 - LIST_WIDTH - 10 - 24
 local CARD_PAD = 10
 
-local mainFrame, detail, list
-local settingRows, chainRows, cards = {}, {}, {}
-local selected = 1
+local mainFrame, detail, list, macroPane
+local settingRows, chainRows, cards, macroRows = {}, {}, {}, {}
+local selected, selectedMacro, activeView = 1, 1, "quests"
+local viewTabQuests, viewTabMacros
 
 local function CreatePanel(parent, width, height)
   local panel = CreateFrame("Frame", nil, parent, "BackdropTemplate")
@@ -479,21 +647,72 @@ local function DescribeValue(setting, value)
   return "|cffffffff" .. value .. "|r"
 end
 
+local function RefreshMacroPane()
+  if not macroPane then return end
+  local db = GetBossMacroDB()
+  local slotName = NormalizeMacroSlotName(db.macroName)
+  local hasSlot = GetMacroIndexByName and (GetMacroIndexByName(slotName) or 0) > 0
+  macroPane.toggleBtn:SetText(db.enabled and "自动切换: 开" or "自动切换: 关")
+  if macroPane.nameBox:GetText() ~= slotName then
+    macroPane.nameBox:SetText(slotName)
+  end
+  macroPane.slotStatus:SetText(hasSlot and "|cff00ff96宏已存在|r" or "|cffff9955未创建宏|r")
+
+  for i, row in ipairs(macroRows) do
+    local p = row.preset
+    local code, isCustom = GetBossMacroCode(p)
+    row.title:SetText(p.boss)
+    row.tag:SetText(isCustom and "|cffffd100已编辑|r" or "|cff888888预设|r")
+    row.meta:SetText(string.format("%s · %d/255B", p.subtitle, #code))
+    row:SetBackdropColor(1, 1, 1, i == selectedMacro and 0.18 or 0.05)
+  end
+
+  local preset = BOSS_MACRO_PRESETS[selectedMacro] or BOSS_MACRO_PRESETS[1]
+  if preset then
+    local code, isCustom = GetBossMacroCode(preset)
+    macroPane.bossTitle:SetText(string.format("%s  |cff888888(%s · %s)|r", preset.boss, preset.subtitle, isCustom and "已编辑" or "预设"))
+    macroPane.bossDesc:SetText(preset.desc or "")
+    macroPane.editBox:SetText(code)
+    local len = #code
+    macroPane.byteText:SetText(string.format("%s%d / 255 字节|r", len > 255 and "|cffff5555" or "|cff00ffcc", len))
+  end
+end
+
+local function SetActiveView(view)
+  activeView = (view == "macros") and "macros" or "quests"
+  if not mainFrame then return end
+  local isMacro = (activeView == "macros")
+  if list then list:SetShown(not isMacro) end
+  if detail then detail:SetShown(not isMacro) end
+  if macroPane then macroPane:SetShown(isMacro) end
+  if viewTabQuests then viewTabQuests:SetEnabled(isMacro) end
+  if viewTabMacros then viewTabMacros:SetEnabled(not isMacro) end
+  if isMacro then
+    RefreshMacroPane()
+  else
+    Refresh()
+  end
+end
+
 function Refresh()
   if not mainFrame or not mainFrame:IsShown() then return end
-  local faction, level = PlayerFaction(), UnitLevel("player") or 1
-  for i, row in ipairs(chainRows) do
-    local chain = row.chain
-    local done, total = Progress(chain)
-    local usable = not chain.faction or chain.faction == faction
-    row.title:SetText((usable and "" or "|cff888888") .. chain.title .. (usable and "" or "|r"))
-    local levelColor = chain.level > level and "|cffff5555" or "|cffaaaaaa"
-    row.meta:SetText(string.format("%s%d 级|r  %s  %s", levelColor, chain.level, STATUS[chain.status],
-      chain.faction and FACTION[chain.faction] or (chain.class and ClassText(chain.class) or "")))
-    row.progress:SetText(done == total and "|cff00ff96完成|r" or string.format("%d/%d", done, total))
-    row:SetBackdropColor(1, 1, 1, i == selected and 0.18 or 0.05)
+  if activeView == "macros" then
+    RefreshMacroPane()
+  else
+    local faction, level = PlayerFaction(), UnitLevel("player") or 1
+    for i, row in ipairs(chainRows) do
+      local chain = row.chain
+      local done, total = Progress(chain)
+      local usable = not chain.faction or chain.faction == faction
+      row.title:SetText((usable and "" or "|cff888888") .. chain.title .. (usable and "" or "|r"))
+      local levelColor = chain.level > level and "|cffff5555" or "|cffaaaaaa"
+      row.meta:SetText(string.format("%s%d 级|r  %s  %s", levelColor, chain.level, STATUS[chain.status],
+        chain.faction and FACTION[chain.faction] or (chain.class and ClassText(chain.class) or "")))
+      row.progress:SetText(done == total and "|cff00ff96完成|r" or string.format("%d/%d", done, total))
+      row:SetBackdropColor(1, 1, 1, i == selected and 0.18 or 0.05)
+    end
+    LayoutDetail()
   end
-  LayoutDetail()
   for _, row in ipairs(settingRows) do
     local value = ReadCVar(row.setting.cvar)
     row.title:SetText(row.setting.title .. "  " .. DescribeValue(row.setting, value))
@@ -607,6 +826,188 @@ local function CreateSettings(f, y)
   end
 end
 
+local function CreateMacroPane(f)
+  local totalW = FRAME_WIDTH - PADDING * 2
+  local rightW = totalW - LIST_WIDTH - 10
+  local pane = CreateFrame("Frame", nil, f)
+  pane:SetSize(totalW, PANE_HEIGHT)
+  pane:SetPoint("TOPLEFT", f, "TOPLEFT", PADDING, -42)
+  pane:Hide()
+  macroPane = pane
+
+  -- 左侧 Boss 预设列表
+  local mList = CreateFrame("ScrollFrame", "WoWFMacroListScroll", pane, "UIPanelScrollFrameTemplate")
+  mList:SetSize(ROW_WIDTH, PANE_HEIGHT)
+  mList:SetPoint("TOPLEFT", pane, "TOPLEFT", 0, 0)
+  mList.child = CreateFrame("Frame", nil, mList)
+  mList.child:SetSize(ROW_WIDTH, #BOSS_MACRO_PRESETS * ROW_STEP)
+  mList:SetScrollChild(mList.child)
+  for i, preset in ipairs(BOSS_MACRO_PRESETS) do
+    local row = CreateFrame("Button", nil, mList.child, "BackdropTemplate")
+    row:SetSize(ROW_WIDTH, 44)
+    row:SetPoint("TOPLEFT", mList.child, "TOPLEFT", 0, -(i - 1) * ROW_STEP)
+    row:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8" })
+    row.preset = preset
+    row.title = CreateText(row, "GameFontNormal", ROW_WIDTH - 56)
+    row.title:SetPoint("TOPLEFT", row, "TOPLEFT", 8, -7)
+    row.tag = CreateText(row, "GameFontHighlightSmall")
+    row.tag:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -8)
+    row.meta = CreateText(row, "GameFontHighlightSmall", ROW_WIDTH - 16)
+    row.meta:SetPoint("TOPLEFT", row, "TOPLEFT", 8, -26)
+    if row.meta.SetWordWrap then row.meta:SetWordWrap(false) end
+    row:SetScript("OnClick", function()
+      selectedMacro = i
+      RefreshMacroPane()
+    end)
+    macroRows[i] = row
+  end
+
+  -- 右侧配置与编辑区
+  local right = CreateFrame("Frame", nil, pane)
+  right:SetSize(rightW, PANE_HEIGHT)
+  right:SetPoint("TOPLEFT", pane, "TOPLEFT", LIST_WIDTH + 10, 0)
+
+  local topBar = CreatePanel(right, rightW, 64)
+  topBar:SetPoint("TOPLEFT", right, "TOPLEFT", 0, 0)
+
+  local toggleBtn = CreateButton(topBar, 102, "自动切换: 开", function()
+    local db = GetBossMacroDB()
+    db.enabled = not db.enabled
+    Print("Boss 动态宏自动切换已" .. (db.enabled and "|cff00ff96启用|r" or "|cffff5555停用|r"))
+    RefreshMacroPane()
+  end)
+  toggleBtn:SetPoint("TOPLEFT", topBar, "TOPLEFT", 8, -8)
+  pane.toggleBtn = toggleBtn
+
+  local nameLabel = CreateText(topBar, "GameFontHighlightSmall")
+  nameLabel:SetPoint("LEFT", toggleBtn, "RIGHT", 12, 0)
+  nameLabel:SetText("目标宏名:")
+
+  local nameBg = CreateFrame("Frame", nil, topBar, "BackdropTemplate")
+  nameBg:SetSize(118, 22)
+  nameBg:SetPoint("LEFT", nameLabel, "RIGHT", 6, 0)
+  nameBg:SetBackdrop({
+    bgFile = "Interface\\Buttons\\WHITE8X8",
+    edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+    edgeSize = 8,
+    insets = { left = 2, right = 2, top = 2, bottom = 2 },
+  })
+  nameBg:SetBackdropColor(0.02, 0.03, 0.05, 0.95)
+  nameBg:SetBackdropBorderColor(0.3, 0.5, 0.6, 0.8)
+
+  local nameBox = CreateFrame("EditBox", nil, nameBg)
+  nameBox:SetMaxLetters(16)
+  nameBox:SetFontObject(ChatFontNormal)
+  nameBox:SetPoint("TOPLEFT", 6, -3)
+  nameBox:SetPoint("BOTTOMRIGHT", -6, 3)
+  nameBox:SetAutoFocus(false)
+  nameBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+  nameBox:SetScript("OnEnterPressed", function(self)
+    local db = GetBossMacroDB()
+    db.macroName = NormalizeMacroSlotName(self:GetText())
+    self:ClearFocus()
+    RefreshMacroPane()
+  end)
+  pane.nameBox = nameBox
+
+  local slotStatus = CreateText(topBar, "GameFontHighlightSmall")
+  slotStatus:SetPoint("LEFT", nameBg, "RIGHT", 8, 0)
+  pane.slotStatus = slotStatus
+
+  local hint = CreateText(topBar, "GameFontHighlightSmall", rightW - 16)
+  hint:SetPoint("TOPLEFT", topBar, "TOPLEFT", 8, -38)
+  hint:SetText("|cff99ccee脱战选中对应 Boss 自动改写上述宏；进战后只执行宏本身，不触碰战斗保护。|r")
+
+  local editorPanel = CreatePanel(right, rightW, PANE_HEIGHT - 72)
+  editorPanel:SetPoint("TOPLEFT", topBar, "BOTTOMLEFT", 0, -8)
+
+  local bossTitle = CreateText(editorPanel, "GameFontNormalLarge", rightW - 130)
+  bossTitle:SetPoint("TOPLEFT", editorPanel, "TOPLEFT", CARD_PAD, -10)
+  pane.bossTitle = bossTitle
+
+  local byteText = CreateText(editorPanel, "GameFontHighlightSmall")
+  byteText:SetPoint("TOPRIGHT", editorPanel, "TOPRIGHT", -CARD_PAD, -14)
+  pane.byteText = byteText
+
+  local bossDesc = CreateText(editorPanel, "GameFontHighlightSmall", rightW - CARD_PAD * 2)
+  bossDesc:SetPoint("TOPLEFT", editorPanel, "TOPLEFT", CARD_PAD, -34)
+  bossDesc:SetSpacing(2)
+  pane.bossDesc = bossDesc
+
+  local editBg = CreateFrame("Frame", nil, editorPanel, "BackdropTemplate")
+  editBg:SetPoint("TOPLEFT", editorPanel, "TOPLEFT", CARD_PAD, -68)
+  editBg:SetPoint("BOTTOMRIGHT", editorPanel, "BOTTOMRIGHT", -CARD_PAD, 42)
+  editBg:SetBackdrop({
+    bgFile = "Interface\\Buttons\\WHITE8X8",
+    edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+    edgeSize = 10,
+    insets = { left = 3, right = 3, top = 3, bottom = 3 },
+  })
+  editBg:SetBackdropColor(0.02, 0.03, 0.05, 0.96)
+  editBg:SetBackdropBorderColor(0.3, 0.5, 0.6, 0.85)
+
+  local eb = CreateFrame("EditBox", nil, editBg)
+  eb:SetMultiLine(true)
+  eb:SetMaxLetters(512)
+  eb:SetFontObject(ChatFontNormal)
+  eb:SetPoint("TOPLEFT", 8, -8)
+  eb:SetPoint("BOTTOMRIGHT", -8, 8)
+  eb:SetAutoFocus(false)
+  eb:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+  eb:SetScript("OnTextChanged", function(self)
+    local len = #(self:GetText() or "")
+    pane.byteText:SetText(string.format("%s%d / 255 字节|r", len > 255 and "|cffff5555" or "|cff00ffcc", len))
+  end)
+  pane.editBox = eb
+
+  local function saveCurrent(alsoApply)
+    local db = GetBossMacroDB()
+    local newName = NormalizeMacroSlotName(pane.nameBox:GetText())
+    db.macroName = newName
+    local preset = BOSS_MACRO_PRESETS[selectedMacro]
+    if not preset then return end
+    local txt = string.gsub(pane.editBox:GetText() or "", "\r\n", "\n")
+    if #txt > 255 then
+      Print("|cffff5555保存失败：宏内容超过 255 字节上限！|r")
+      return
+    end
+    if txt == "" or txt == preset.code then
+      db.overrides[preset.id] = nil
+    else
+      db.overrides[preset.id] = txt
+    end
+    if alsoApply then
+      local ok, reason = ApplyBossMacroCode(newName, txt, true, preset.boss .. "（" .. preset.subtitle .. "）")
+      if not ok then
+        if reason == "combat" then
+          Print("|cffff5555战斗中无法写入宏，已保存编辑内容，脱战后再试。|r")
+        else
+          Print("|cffff5555写入宏失败，请检查游戏内宏槽位是否已满。|r")
+        end
+      elseif reason == "unchanged" then
+        Print(string.format("宏 |cffffd100[%s]|r 已是最新内容。", newName))
+      end
+    else
+      Print(string.format("已保存 |cffffd100%s|r 的宏配置（目标宏槽: %s）。", preset.boss, newName))
+    end
+    RefreshMacroPane()
+  end
+
+  local saveBtn = CreateButton(editorPanel, 76, "保存", function() saveCurrent(false) end)
+  saveBtn:SetPoint("BOTTOMLEFT", editorPanel, "BOTTOMLEFT", CARD_PAD, 10)
+
+  local applyBtn = CreateButton(editorPanel, 120, "保存并立即写入", function() saveCurrent(true) end)
+  applyBtn:SetPoint("LEFT", saveBtn, "RIGHT", 8, 0)
+
+  local resetBtn = CreateButton(editorPanel, 84, "恢复预设", function()
+    local preset = BOSS_MACRO_PRESETS[selectedMacro]
+    if preset then
+      pane.editBox:SetText(preset.code or "")
+    end
+  end)
+  resetBtn:SetPoint("LEFT", applyBtn, "RIGHT", 8, 0)
+end
+
 local function CreateMainWindow()
   local f = CreateFrame("Frame", "WoWFMainFrame", UIParent, "BackdropTemplate")
   f:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
@@ -635,25 +1036,42 @@ local function CreateMainWindow()
   close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -4, -4)
   close:SetScript("OnClick", function() f:Hide() end)
 
+  viewTabMacros = CreateButton(f, 96, "Boss 动态宏", function() SetActiveView("macros") end)
+  viewTabMacros:SetPoint("TOPRIGHT", f, "TOPRIGHT", -34, -9)
+  viewTabQuests = CreateButton(f, 84, "隐藏任务", function() SetActiveView("quests") end)
+  viewTabQuests:SetPoint("RIGHT", viewTabMacros, "LEFT", -6, 0)
+
   f:Hide()
   mainFrame = f
   CreateChainList(f)
   CreateDetail(f)
+  CreateMacroPane(f)
   CreateSettings(f, -42 - PANE_HEIGHT - 10)
   for i, chain in ipairs(DATA.chains) do
     if chain.key == WoWFCharDB.chain then selected = i end
   end
   f:SetScript("OnShow", function()
+    if activeView == "macros" then
+      SetActiveView("macros")
+      return
+    end
     -- 打开时让上次看的任务链留在列表可见范围内
     local range = math.max(0, #DATA.chains * ROW_STEP - PANE_HEIGHT)
     list:SetVerticalScroll(math.min((selected - 1) * ROW_STEP, range))
+    SetActiveView("quests")
     SelectChain(selected)
   end)
   table.insert(UISpecialFrames, "WoWFMainFrame") -- Esc 关闭
 end
 
-local function ToggleMainWindow()
+local function ToggleMainWindow(view)
   if not mainFrame then CreateMainWindow() end
+  if view then
+    activeView = (view == "macros") and "macros" or "quests"
+    mainFrame:Show()
+    SetActiveView(activeView)
+    return
+  end
   mainFrame:SetShown(not mainFrame:IsShown())
 end
 
@@ -744,7 +1162,13 @@ eventFrame:RegisterEvent("PLAYER_LOGIN")
 eventFrame:RegisterEvent("QUEST_ACCEPTED")
 eventFrame:RegisterEvent("QUEST_REMOVED")
 eventFrame:RegisterEvent("QUEST_TURNED_IN")
+eventFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
+eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
 eventFrame:SetScript("OnEvent", function(_, event)
+  if event == "PLAYER_TARGET_CHANGED" or event == "PLAYER_REGEN_ENABLED" then
+    TryAutoSwitchBossMacro()
+    return
+  end
   if event ~= "PLAYER_LOGIN" then
     Refresh()
     -- 完成标记可能比事件晚到，稍后再刷新一次
@@ -758,4 +1182,11 @@ end)
 
 SLASH_WOWF1 = "/wowf"
 SLASH_WOWF2 = "/wowfio"
-SlashCmdList["WOWF"] = function() ToggleMainWindow() end
+SlashCmdList["WOWF"] = function(msg)
+  local cmd = string.lower(string.gsub(msg or "", "^%s*(.-)%s*$", "%1"))
+  if cmd == "macro" or cmd == "macros" or cmd == "boss" then
+    ToggleMainWindow("macros")
+  else
+    ToggleMainWindow()
+  end
+end
