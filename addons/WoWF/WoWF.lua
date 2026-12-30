@@ -507,6 +507,56 @@ local function OpenQuestieQuest(qid)
   Print(string.format("未检测到 Questie，请安装 Questie Forever 查看前置任务「%s」（#%d）。", NameOf("q", qid), qid))
 end
 
+local function OpenQuestieNpc(nid)
+  if BlockedByCombat() then return end
+  if QuestieLoader and QuestieLoader.ImportModule then
+    local okW, jw = pcall(QuestieLoader.ImportModule, QuestieLoader, "JourneyWindow")
+    if okW and type(jw) == "table" and jw.OpenLink and pcall(jw.OpenLink, "npc", nid) then
+      return
+    end
+  end
+  Print(string.format("NPC「%s」（ID: %d）", NameOf("n", nid), nid))
+end
+
+local function ClickQuestLink(qid)
+  if IsShiftKeyDown and IsShiftKeyDown() then
+    local link = string.format("|cffffff00|Hquest:%d:0|h[%s]|h|r", qid, NameOf("q", qid))
+    if ChatEdit_InsertLink and ChatEdit_InsertLink(link) then return end
+    if ChatFrame_OpenChat then
+      ChatFrame_OpenChat(link)
+      return
+    end
+  end
+  OpenQuestieQuest(qid)
+end
+
+local function ShowQuestTooltip(owner, qid)
+  GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+  GameTooltip:ClearLines()
+  local ok = pcall(GameTooltip.SetHyperlink, GameTooltip, "quest:" .. qid .. ":0")
+  if not ok or (GameTooltip.NumLines and GameTooltip:NumLines() == 0) then
+    GameTooltip:AddLine(NameOf("q", qid), 1, 0.82, 0)
+  end
+  local done = QuestDone(qid)
+  local active = not done and QuestActive(qid)
+  local statusText = done and "|cff00ff96已完成|r" or (active and "|cffffd100进行中|r" or "|cffaaaaaa未完成|r")
+  GameTooltip:AddLine(string.format("任务 ID: %d  ·  状态: %s", qid, statusText), 0.75, 0.85, 0.95)
+  GameTooltip:AddLine("左键：在 Questie 查看  ·  Shift+左键：发送到聊天", 0.6, 0.6, 0.6)
+  GameTooltip:Show()
+end
+
+local function ShowNpcTooltip(owner, nid)
+  GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+  GameTooltip:ClearLines()
+  local ok = pcall(GameTooltip.SetHyperlink, GameTooltip, "unit:Creature-0-0-0-0-" .. nid .. "-0000000000")
+  if not ok or (GameTooltip.NumLines and GameTooltip:NumLines() == 0) then
+    GameTooltip:AddLine(NameOf("n", nid), 0, 1, 0.8)
+  end
+  GameTooltip:AddLine(string.format("NPC ID: %d", nid), 0.75, 0.85, 0.95)
+  GameTooltip:AddLine("左键：在 Questie 查看", 0.6, 0.6, 0.6)
+  GameTooltip:Show()
+end
+
 local function OpenHandbook()
   if BlockedByCombat() then return end
   if RunSlash("/df") or RunSlash("/dungeonsforever") then return end
@@ -515,7 +565,7 @@ end
 
 local function OpenRef(ref)
   if ref[1] == "quest" then
-    OpenQuestieQuest(ref[2])
+    ClickQuestLink(ref[2])
   elseif ref[1] == "df" then
     OpenHandbook()
   end
@@ -648,7 +698,14 @@ local function LayoutRefs(card, refs, y)
     if not ref[3] or ref[3] == faction then
       used = used + 1
       local btn = Take(card.refs, used, function()
-        return CreateButton(card, 100, "", function(self) OpenRef(self.ref) end)
+        local b = CreateButton(card, 100, "", function(self) OpenRef(self.ref) end)
+        b:SetScript("OnEnter", function(self)
+          if self.ref and self.ref[1] == "quest" then
+            ShowQuestTooltip(self, self.ref[2])
+          end
+        end)
+        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        return b
       end)
       btn.ref = ref
       if ref[1] == "quest" then
@@ -668,6 +725,81 @@ local function LayoutRefs(card, refs, y)
     end
   end
   HideFrom(card.refs, used + 1)
+  return used > 0 and y - 28 or y
+end
+
+local function CollectStepLinks(step)
+  local links, seen = {}, {}
+  local refQuests = {}
+  local faction = PlayerFaction()
+  for _, ref in ipairs(step.refs or {}) do
+    if ref[1] == "quest" and (not ref[3] or ref[3] == faction) then
+      refQuests[ref[2]] = true
+    end
+  end
+  local function add(kind, id)
+    if not id then return end
+    if kind == "q" and refQuests[id] then return end
+    local key = kind .. ":" .. id
+    if seen[key] then return end
+    seen[key] = true
+    links[#links + 1] = { kind = kind, id = id }
+  end
+  for _, qid in ipairs(type(step.q) == "table" and step.q or (type(step.q) == "number" and { step.q } or {})) do
+    add("q", qid)
+  end
+  for _, line in ipairs(step.lines or {}) do
+    for kind, rawId in string.gmatch(line, "{([nq]):(%d+)}") do
+      add(kind, tonumber(rawId))
+    end
+  end
+  return links
+end
+
+local function LayoutStepLinks(card, step, y)
+  local links = CollectStepLinks(step)
+  local x, used = CARD_PAD, 0
+  for _, item in ipairs(links) do
+    used = used + 1
+    local btn = Take(card.links, used, function()
+      local b = CreateButton(card, 100, "", function(self)
+        if not self.linkItem then return end
+        if self.linkItem.kind == "q" then
+          ClickQuestLink(self.linkItem.id)
+        else
+          OpenQuestieNpc(self.linkItem.id)
+        end
+      end)
+      b:SetScript("OnEnter", function(self)
+        if not self.linkItem then return end
+        if self.linkItem.kind == "q" then
+          ShowQuestTooltip(self, self.linkItem.id)
+        else
+          ShowNpcTooltip(self, self.linkItem.id)
+        end
+      end)
+      b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+      return b
+    end)
+    btn.linkItem = item
+    if item.kind == "q" then
+      local done = QuestDone(item.id)
+      local active = not done and QuestActive(item.id)
+      local prefix = done and "|cff00ff96✓|r " or (active and "|cffffd100●|r " or "")
+      btn:SetText(string.format("%s任务 · %s (%d)", prefix, NameOf("q", item.id), item.id))
+    else
+      btn:SetText(string.format("|cff00ffccNPC|r · %s (%d)", NameOf("n", item.id), item.id))
+    end
+    local width = math.min(btn:GetTextWidth() + 24, DETAIL_WIDTH - CARD_PAD * 2)
+    if x > CARD_PAD and x + width > DETAIL_WIDTH - CARD_PAD then
+      x, y = CARD_PAD, y - 26
+    end
+    btn:SetWidth(width)
+    btn:ClearAllPoints()
+    btn:SetPoint("TOPLEFT", card, "TOPLEFT", x, y)
+    x = x + width + 6
+  end
+  HideFrom(card.links, used + 1)
   return used > 0 and y - 28 or y
 end
 
@@ -703,7 +835,7 @@ end
 
 local function CreateCard()
   local card = CreatePanel(detail.child, DETAIL_WIDTH, 60)
-  card.pins, card.refs, card.items = {}, {}, {}
+  card.pins, card.refs, card.links, card.items = {}, {}, {}, {}
   card.title = CreateText(card, "GameFontNormal", DETAIL_WIDTH - 156)
   card.title:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD, -9)
   card.body = CreateText(card, "GameFontHighlight", DETAIL_WIDTH - CARD_PAD * 2)
@@ -741,6 +873,7 @@ local function LayoutCard(card, number, entry)
 
   if collapsed then
     card.body:Hide()
+    HideFrom(card.links, 1)
     HideFrom(card.pins, 1)
     HideFrom(card.refs, 1)
     HideFrom(card.items, 1)
@@ -758,6 +891,7 @@ local function LayoutCard(card, number, entry)
   card.body:ClearAllPoints()
   card.body:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD, y)
   y = y - card.body:GetStringHeight() - 8
+  y = LayoutStepLinks(card, step, y)
   y = LayoutPins(card, step.pins, y)
   y = LayoutRefs(card, step.refs, y)
   y = LayoutItems(card, card.items, step.items, y)
