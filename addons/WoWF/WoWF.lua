@@ -519,9 +519,13 @@ local function OpenQuestieNpc(nid)
 end
 
 local function ClickQuestLink(qid)
-  if IsShiftKeyDown and IsShiftKeyDown() and ChatEdit_InsertLink then
+  if IsShiftKeyDown and IsShiftKeyDown() then
     local link = string.format("|cffffff00|Hquest:%d:0|h[%s]|h|r", qid, NameOf("q", qid))
-    if ChatEdit_InsertLink(link) then return end
+    if ChatEdit_InsertLink and ChatEdit_InsertLink(link) then return end
+    if ChatFrame_OpenChat then
+      ChatFrame_OpenChat(link)
+      return
+    end
   end
   OpenQuestieQuest(qid)
 end
@@ -561,7 +565,7 @@ end
 
 local function OpenRef(ref)
   if ref[1] == "quest" then
-    OpenQuestieQuest(ref[2])
+    ClickQuestLink(ref[2])
   elseif ref[1] == "df" then
     OpenHandbook()
   end
