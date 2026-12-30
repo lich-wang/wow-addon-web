@@ -413,7 +413,16 @@ end
 
 local function Expand(text)
   return (string.gsub(text, "{([niq]):(%d+)}", function(kind, id)
-    return "|cffffd100" .. NameOf(kind, tonumber(id)) .. "|r"
+    local num = tonumber(id)
+    local name = NameOf(kind, num)
+    if kind == "q" then
+      return string.format("|cffffff00|Hquest:%d:0|h%s|h|r", num, name)
+    elseif kind == "n" then
+      return string.format("|cff00ffcc|Hwowfnpc:%d|h%s|h|r", num, name)
+    elseif kind == "i" then
+      return string.format("|cff1eff00|Hitem:%d|h%s|h|r", num, name)
+    end
+    return "|cffffd100" .. name .. "|r"
   end))
 end
 
@@ -828,7 +837,7 @@ local function FormatQuestStatusLine(q)
     local done = QuestDone(id)
     local active = not done and QuestActive(id)
     local statusText = done and "|cff00ff96已完成|r" or (active and "|cffffd100进行中|r" or "|cffaaaaaa未完成|r")
-    parts[#parts + 1] = string.format("%s (ID: %d · %s)", NameOf("q", id), id, statusText)
+    parts[#parts + 1] = string.format("|cffffff00|Hquest:%d:0|h%s|h|r (ID: %d · %s)", id, NameOf("q", id), id, statusText)
   end
   return "|cff888888任务：|r" .. table.concat(parts, " / ")
 end
@@ -836,6 +845,37 @@ end
 local function CreateCard()
   local card = CreatePanel(detail.child, DETAIL_WIDTH, 60)
   card.pins, card.refs, card.links, card.items = {}, {}, {}, {}
+  if card.SetHyperlinksEnabled then card:SetHyperlinksEnabled(true) end
+  card:SetScript("OnHyperlinkEnter", function(self, link)
+    local kind, rawId = string.match(link or "", "^(%a+):(%d+)")
+    local id = tonumber(rawId)
+    if not id then return end
+    if kind == "quest" then
+      ShowQuestTooltip(self, id)
+    elseif kind == "wowfnpc" then
+      ShowNpcTooltip(self, id)
+    elseif kind == "item" then
+      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+      GameTooltip:SetHyperlink("item:" .. id)
+      GameTooltip:Show()
+    end
+  end)
+  card:SetScript("OnHyperlinkLeave", function() GameTooltip:Hide() end)
+  card:SetScript("OnHyperlinkClick", function(_, link)
+    local kind, rawId = string.match(link or "", "^(%a+):(%d+)")
+    local id = tonumber(rawId)
+    if not id then return end
+    if kind == "quest" then
+      ClickQuestLink(id)
+    elseif kind == "wowfnpc" then
+      OpenQuestieNpc(id)
+    elseif kind == "item" and IsShiftKeyDown and IsShiftKeyDown() then
+      local itemLink = (C_Item and C_Item.GetItemLink and C_Item.GetItemLink(id))
+        or string.format("|cff1eff00|Hitem:%d|h[%s]|h|r", id, NameOf("i", id))
+      if ChatEdit_InsertLink and ChatEdit_InsertLink(itemLink) then return end
+      if ChatFrame_OpenChat then ChatFrame_OpenChat(itemLink) end
+    end
+  end)
   card.title = CreateText(card, "GameFontNormal", DETAIL_WIDTH - 156)
   card.title:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD, -9)
   card.body = CreateText(card, "GameFontHighlight", DETAIL_WIDTH - CARD_PAD * 2)

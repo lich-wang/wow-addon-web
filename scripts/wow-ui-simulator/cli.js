@@ -386,7 +386,7 @@ const TESTS = {
     openChain(rt, '幽灵太刀（武士刀）');
     const view = visible(rt);
     const questBtn = view.buttons.find((b) => stripWoWFormatting(b.text).includes('任务 · 残破日志 (93644)'));
-    const npcBtn = view.buttons.find((b) => stripWoWFormatting(b.text).includes('NPC · 温代尔 (254717)'));
+    const npcBtn = view.buttons.find((b) => stripWoWFormatting(b.text).includes('NPC · 维达尔 (254717)'));
     assert.ok(questBtn, '缺少任务悬停链接按钮');
     assert.ok(npcBtn, '缺少 NPC 悬停链接按钮');
     rt.triggerFrameScript(questBtn.id, 'OnEnter');
@@ -402,6 +402,16 @@ const TESTS = {
     assert.ok(nTip.lines.some((l) => l.text.includes('unit:Creature-0-0-0-0-254717-0000000000')), 'NPC 悬停未触发 unit 超链接');
     assert.ok(nTip.lines.some((l) => l.text.includes('NPC ID: 254717')), 'NPC 悬停缺少 NPC ID');
     rt.triggerFrameScript(npcBtn.id, 'OnLeave');
+    assert.equal(rt.getSnapshot().tooltip.shown, false);
+    // 验证卡片正文内联超链接（OnHyperlinkEnter）同样触发 GameTooltip
+    const cardFrame = Object.values(rt.getSnapshot().frames).find((f) => f.hyperlinksEnabled);
+    assert.ok(cardFrame, '步骤卡片未开启 SetHyperlinksEnabled(true)');
+    rt.triggerFrameScript(cardFrame.id, 'OnHyperlinkEnter', 'quest:93546:0', '鬼铁矿石');
+    assert.equal(rt.getSnapshot().tooltip.shown, true);
+    assert.ok(rt.getSnapshot().tooltip.lines.some((l) => l.text.includes('quest:93546:0')));
+    rt.triggerFrameScript(cardFrame.id, 'OnHyperlinkEnter', 'wowfnpc:254717', '维达尔');
+    assert.ok(rt.getSnapshot().tooltip.lines.some((l) => l.text.includes('unit:Creature-0-0-0-0-254717-0000000000')));
+    rt.triggerFrameScript(cardFrame.id, 'OnHyperlinkLeave');
     assert.equal(rt.getSnapshot().tooltip.shown, false);
     return rt;
   },
