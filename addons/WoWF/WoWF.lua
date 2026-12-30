@@ -556,7 +556,7 @@ local function LayoutRefs(card, refs, y)
       btn.ref = ref
       if ref[1] == "quest" then
         local prefix = QuestDone(ref[2]) and "|cff00ff96✓|r " or ""
-        btn:SetText(prefix .. "Questie · " .. NameOf("q", ref[2]))
+        btn:SetText(string.format("%sQuestie · %s (ID: %d)", prefix, NameOf("q", ref[2]), ref[2]))
       else
         btn:SetText(ref[2] or "打开无限副本手册")
       end
@@ -575,35 +575,87 @@ local function LayoutRefs(card, refs, y)
 end
 
 local Refresh
+local expandedDone = {}
+
+local function QuestIds(q)
+  if type(q) == "table" then return q end
+  if type(q) == "number" then return { q } end
+  return {}
+end
+
+local function FormatQuestIdTag(q)
+  local ids = QuestIds(q)
+  if #ids == 0 then return "" end
+  local parts = {}
+  for _, id in ipairs(ids) do parts[#parts + 1] = tostring(id) end
+  return string.format("  |cff88bbff[任务ID: %s]|r", table.concat(parts, "/"))
+end
+
+local function FormatQuestStatusLine(q)
+  local ids = QuestIds(q)
+  if #ids == 0 then return nil end
+  local parts = {}
+  for _, id in ipairs(ids) do
+    local done = QuestDone(id)
+    local active = not done and QuestActive(id)
+    local statusText = done and "|cff00ff96已完成|r" or (active and "|cffffd100进行中|r" or "|cffaaaaaa未完成|r")
+    parts[#parts + 1] = string.format("%s (ID: %d · %s)", NameOf("q", id), id, statusText)
+  end
+  return "|cff888888任务：|r" .. table.concat(parts, " / ")
+end
 
 local function CreateCard()
   local card = CreatePanel(detail.child, DETAIL_WIDTH, 60)
   card.pins, card.refs, card.items = {}, {}, {}
-  card.title = CreateText(card, "GameFontNormal", DETAIL_WIDTH - 120)
+  card.title = CreateText(card, "GameFontNormal", DETAIL_WIDTH - 156)
   card.title:SetPoint("TOPLEFT", card, "TOPLEFT", CARD_PAD, -9)
   card.body = CreateText(card, "GameFontHighlight", DETAIL_WIDTH - CARD_PAD * 2)
   card.body:SetSpacing(3)
   card.mark = CreateButton(card, 76, "", function()
-    WoWFCharDB.marks[card.entry.mark] = not card.entry.done or nil
+    local nextDone = not card.entry.done
+    WoWFCharDB.marks[card.entry.mark] = nextDone or nil
+    if not nextDone then expandedDone[card.entry.mark] = nil end
     Refresh()
   end)
   card.mark:SetPoint("TOPRIGHT", card, "TOPRIGHT", -6, -5)
+  card.toggle = CreateButton(card, 48, "展开", function()
+    local key = card.entry and card.entry.mark
+    if not key then return end
+    expandedDone[key] = not expandedDone[key] or nil
+    Refresh()
+  end)
+  card.toggle:SetPoint("RIGHT", card.mark, "LEFT", -4, 0)
   return card
 end
 
 local function LayoutCard(card, number, entry)
   local step = entry.step
   card.entry = entry
-  local quest = step.q and NameOf("q", type(step.q) == "table" and step.q[1] or step.q)
+  if not entry.done then expandedDone[entry.mark] = nil end
+  local collapsed = entry.done and not expandedDone[entry.mark]
   local state = entry.done and "|cff00ff96" or (entry.active and "|cffffd100" or "|cffffffff")
-  card.title:SetText(string.format("%s%d. %s|r%s", state, number, step.title,
+  card.title:SetText(string.format("%s%d. %s|r%s%s", state, number, step.title,
+    FormatQuestIdTag(step.q),
     step.level and string.format("  |cff888888%d 级|r", step.level) or ""))
   card.mark:SetText(entry.done and "已完成" or (entry.active and "进行中" or "标记完成"))
   card.mark:SetEnabled(not entry.auto)
+  card.toggle:SetShown(entry.done)
+  if entry.done then card.toggle:SetText(collapsed and "展开" or "收起") end
+
+  if collapsed then
+    card.body:Hide()
+    HideFrom(card.pins, 1)
+    HideFrom(card.refs, 1)
+    HideFrom(card.items, 1)
+    card:SetHeight(math.max(32, card.title:GetStringHeight() + 18))
+    return
+  end
 
   local lines = {}
-  if quest then lines[1] = "|cff888888任务：" .. quest .. "|r" end
+  local questLine = FormatQuestStatusLine(step.q)
+  if questLine then lines[1] = questLine end
   for _, line in ipairs(step.lines) do lines[#lines + 1] = Expand(line) end
+  card.body:Show()
   card.body:SetText(table.concat(lines, "\n"))
   local y = -9 - card.title:GetStringHeight() - 8
   card.body:ClearAllPoints()
@@ -760,6 +812,7 @@ end
 
 local function SelectChain(index)
   selected = index
+  expandedDone = {}
   WoWFCharDB.chain = DATA.chains[index].key
   detail:SetVerticalScroll(0)
   Refresh()
