@@ -70,9 +70,9 @@
     "source": "/addons/openmap/parts.json"
   },
   "questie-forever": {
-    "version": "v12.23.0 + DB v1.1.19",
-    "hash": "97eff62ef4c52225a3660c087976d42cac18345b2fdbd8571b6dd3451f2e47ba",
-    "source": "https://edge.forgecdn.net/files/10672/398/Questie-v12.23.0.zip + https://github.com/Questie/QuestieDB/releases/download/v1.1.19/QuestieDB-1.1.19-Forever.zip"
+    "version": "v12.23.1 + DB v1.1.20",
+    "hash": "d3cfecd3f20ae9473194a7e0e0f8d863d819a1dffc2c8a0d369533d7624e9d70",
+    "source": "https://edge.forgecdn.net/files/10762/763/Questie-v12.23.1.zip + https://github.com/Questie/QuestieDB/releases/download/v1.1.20/QuestieDB-1.1.20-Forever.zip"
   },
   "sbf": {
     "version": "2026.12.29.1",
@@ -95,9 +95,9 @@
     "source": "https://github.com/dfherr/ThreatClassic2/releases/download/2.81/ThreatClassic2-2.81-forever.zip"
   },
   "tinyinspect": {
-    "version": "v1.60.1.112",
-    "hash": "3c9857246b7cb0414f3486d49eb66f2cdf4e994b06d240fda2c0200b4774272a",
-    "source": "https://edge.forgecdn.net/files/10616/40/TinyInspect.zip"
+    "version": "v1.60.1.114",
+    "hash": "ec29620763330074ae7a81e27406ef5741584c3a2ddf8c6e46004433b63d7d0e",
+    "source": "https://edge.forgecdn.net/files/10759/116/TinyInspect.zip"
   },
   "tomtom": {
     "version": "v4.5.0-release",
