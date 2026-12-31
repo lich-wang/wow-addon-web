@@ -10,9 +10,9 @@
     "source": "https://github.com/BigWigsMods/BigWigs/releases/download/v434/BigWigs-v434.zip + https://github.com/BigWigsMods/BigWigs_Forever/releases/download/v12.1.21/BigWigs_Forever-v12.1.21-forever.zip"
   },
   "blackthornes-tradeskills": {
-    "version": "v1.90.2",
-    "hash": "96314b75e8a75b7bcbfd6bf6871c211c100b489c2b31afd94bf5da210c575d37",
-    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.90.2/Blackthornes_TS-v1.90.2-forever.zip"
+    "version": "v1.90.3",
+    "hash": "4cf83fd1d28c77904bb885dde6d378f529b207ae4d1a25abb7ab6fa9dacf736e",
+    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.90.3/Blackthornes_TS-v1.90.3-forever.zip"
   },
   "chatscrub": {
     "version": "v1.3.2",
@@ -30,9 +30,9 @@
     "source": "https://edge.forgecdn.net/files/10187/926/Details-Details.20261210.15472.172.zip"
   },
   "dungeonsforever": {
-    "version": "v2.3.9",
-    "hash": "ff4e18864bd3edbcdb6273e0eb9e7ee23f8e59e47c30c2a82c53d36ac95d6592",
-    "source": "https://edge.forgecdn.net/files/10738/585/DungeonsForever2.3.9.zip"
+    "version": "v2.3.13",
+    "hash": "a682a11c39c162fbb02e518c69e3f9d752d9648df4921dd9bc83639fbf3f5f3c",
+    "source": "https://edge.forgecdn.net/files/10755/918/DungeonsForever2.3.13.zip"
   },
   "fogger": {
     "version": "v3.4.1",
@@ -85,9 +85,9 @@
     "source": "https://github.com/ennvina/spellactivationoverlay/releases/download/v3.2.5/SpellActivationOverlay-3.2.5-universal.zip"
   },
   "target-panel": {
-    "version": "v1.0.1-forever-beta",
-    "hash": "8c586012c9ceb7d85e9e1dc08424f54155e1d09b7ce1d67eb5befdb226b3c4c3",
-    "source": "https://edge.forgecdn.net/files/9120/766/TargetPanel-1.0.1-forever-beta.zip"
+    "version": "v1.1.0",
+    "hash": "3b2968cdc0b1342ac4a967fd8ae13b8e781247f796f91519415a19c50520f3ea",
+    "source": "https://edge.forgecdn.net/files/10748/701/TargetPanel-1.1.0-forever.zip"
   },
   "threatclassic2": {
     "version": "v2.81",
