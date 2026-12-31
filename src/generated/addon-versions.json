@@ -10,9 +10,9 @@
     "source": "https://github.com/BigWigsMods/BigWigs/releases/download/v434/BigWigs-v434.zip + https://github.com/BigWigsMods/BigWigs_Forever/releases/download/v12.1.21/BigWigs_Forever-v12.1.21-forever.zip"
   },
   "blackthornes-tradeskills": {
-    "version": "v1.90.3",
-    "hash": "4cf83fd1d28c77904bb885dde6d378f529b207ae4d1a25abb7ab6fa9dacf736e",
-    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.90.3/Blackthornes_TS-v1.90.3-forever.zip"
+    "version": "v1.90.4",
+    "hash": "266863dc25002b0f418e0bc167a8cd6617ae7494ed5a810804cc5c2ad2683ef4",
+    "source": "https://github.com/Blackthornes/Blackthornes_Tradeskills/releases/download/v1.90.4/Blackthornes_TS-v1.90.4-forever.zip"
   },
   "chatscrub": {
     "version": "v1.3.2",
