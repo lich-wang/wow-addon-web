@@ -20,9 +20,9 @@
     "source": "https://github.com/Sharpened-Banana/ChatScrub/releases/download/v1.3.2/ChatScrub-v1.3.2.zip"
   },
   "dbm": {
-    "version": "v12.1.30",
-    "hash": "30273bc4aa4714c57763e335f0bb197dfdcfe45f64c79fc5d65815ac3839d5b8",
-    "source": "https://github.com/DeadlyBossMods/DeadlyBossMods/releases/download/12.1.30/DBM-Core-12.1.30.zip + https://github.com/DeadlyBossMods/DBM-Vanilla/releases/download/r847/DBM-Vanilla_Forever-r847.zip"
+    "version": "v12.1.31",
+    "hash": "6a721c16a524e896139eb3a218f60604edddd160c4abf71a483959fc882ca06a",
+    "source": "https://github.com/DeadlyBossMods/DeadlyBossMods/releases/download/12.1.31/DBM-Core-12.1.31.zip + https://github.com/DeadlyBossMods/DBM-Vanilla/releases/download/r848/DBM-Vanilla_Forever-r848.zip"
   },
   "details": {
     "version": "Details.20261210.15472.172",
@@ -30,9 +30,9 @@
     "source": "https://edge.forgecdn.net/files/10187/926/Details-Details.20261210.15472.172.zip"
   },
   "dungeonsforever": {
-    "version": "v2.3.13",
-    "hash": "a682a11c39c162fbb02e518c69e3f9d752d9648df4921dd9bc83639fbf3f5f3c",
-    "source": "https://edge.forgecdn.net/files/10755/918/DungeonsForever2.3.13.zip"
+    "version": "v2.3.14",
+    "hash": "be4d0b2fd5ac9048f61af678fb16a950586caf8f576e92ccfc319219a6e1ade4",
+    "source": "https://edge.forgecdn.net/files/10787/459/DungeonsForever2.3.14.zip"
   },
   "fogger": {
     "version": "v3.4.1",
