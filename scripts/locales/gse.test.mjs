@@ -27,6 +27,7 @@ function coreTocFixture({ withNotesZh = false, interfaceLine = '11509, 16001, 16
     '## Author: TimothyLuke',
     '## Version: 3.3.44',
     '',
+    'embeds.xml',
     'Localization\\ModL_zhCN.lua',
     'API\\Init.lua',
     ''
@@ -51,6 +52,11 @@ function guiTocFixture({ interfaceLine = '11509, 16001, 16002, 120107' } = {}) {
 function makeGseZip({ coreOpts, guiOpts } = {}) {
   const zip = new JSZip();
   zip.file(`${ADDON_DIR}/${ADDON_DIR}.toc`, coreTocFixture(coreOpts));
+  zip.file(
+    `${ADDON_DIR}/embeds.xml`,
+    '<Ui><Script file="Lib\\LibStub\\LibStub.lua"/></Ui>\n'
+  );
+  zip.file(`${ADDON_DIR}/Lib/LibStub/LibStub.lua`, 'local LibStub = {}\n');
   zip.file(
     `${ADDON_DIR}/Localization/ModL_zhCN.lua`,
     [
@@ -130,4 +136,8 @@ test('patchGse 在缺少核心文件、GUI 缺 16001 或 TOC 引用缺失文件�
   const missingInit = makeGseZip();
   missingInit.remove(`${ADDON_DIR}/API/Init.lua`);
   await assert.rejects(() => patchGse(missingInit), /API\\Init\.lua/);
+
+  const missingXmlScript = makeGseZip();
+  missingXmlScript.remove(`${ADDON_DIR}/Lib/LibStub/LibStub.lua`);
+  await assert.rejects(() => patchGse(missingXmlScript), /LibStub\.lua/);
 });

@@ -8,6 +8,8 @@
  *   并校验必需文件、16001 兼容声明以及 TOC 引用脚本（`.lua` / `.xml`）完整存在。
  */
 
+import { posix } from 'node:path';
+
 /** 主插件目录名 */
 export const ADDON_DIR = 'GSE';
 
@@ -92,22 +94,71 @@ export function patchGseToc(
 }
 
 /**
- * 校验某个目录 TOC 声明的全部 `.lua` / `.xml` 文件是否存在于 ZIP 中（忽略大小写）。
+ * 在 ZIP 中按大小写不敏感查找条目真实路径。
+ * @param {import('jszip')} zip
+ * @param {string} entryPath
+ * @param {Map<string, string>} lowerEntryMap
+ * @returns {string | null}
+ */
+function findZipEntryPath(zip, entryPath, lowerEntryMap) {
+  if (zip.file(entryPath)) return entryPath;
+  return lowerEntryMap.get(entryPath.toLowerCase()) ?? null;
+}
+
+/**
+ * 递归校验 XML 清单中声明的 `<Script file="..."/>` 与 `<Include file="..."/>` 文件是否存在于 ZIP 中。
+ * @param {import('jszip')} zip
+ * @param {string} xmlEntryPath
+ * @param {Map<string, string>} lowerEntryMap
+ * @param {Set<string>} visited
+ */
+async function assertXmlManifestEntriesExist(zip, xmlEntryPath, lowerEntryMap, visited) {
+  const visitKey = xmlEntryPath.toLowerCase();
+  if (visited.has(visitKey)) return;
+  visited.add(visitKey);
+
+  const xmlText = await zip.file(xmlEntryPath).async('string');
+  const withoutComments = xmlText.replace(/<!--[\s\S]*?-->/g, '');
+  const baseDir = posix.dirname(xmlEntryPath);
+  const tagRe = /<(?:Script|Include)\b[^>]*\bfile\s*=\s*["']([^"']+)["'][^>]*\/?>/gi;
+  let match;
+  while ((match = tagRe.exec(withoutComments)) !== null) {
+    const rawRef = match[1].trim();
+    if (!rawRef) continue;
+    const normalizedRel = rawRef.replace(/\\/g, '/').replace(/^\.\//, '');
+    const resolved = posix.normalize(`${baseDir}/${normalizedRel}`);
+    const foundPath = findZipEntryPath(zip, resolved, lowerEntryMap);
+    if (!foundPath) {
+      throw new Error(`${xmlEntryPath} 引用了包内不存在的文件：${rawRef}`);
+    }
+    if (/\.xml$/i.test(foundPath)) {
+      await assertXmlManifestEntriesExist(zip, foundPath, lowerEntryMap, visited);
+    }
+  }
+}
+
+/**
+ * 校验某个目录 TOC 声明的全部 `.lua` / `.xml` 文件（含 XML 嵌套引用的脚本）是否存在于 ZIP 中（忽略大小写）。
  * @param {import('jszip')} zip
  * @param {string} addonDir
  * @param {string} tocPath
  * @param {string} tocText
- * @param {Set<string>} lowerEntries
+ * @param {Map<string, string>} lowerEntryMap
+ * @param {Set<string>} visitedXml
  */
-function assertTocEntriesExist(zip, addonDir, tocPath, tocText, lowerEntries) {
+async function assertTocEntriesExist(zip, addonDir, tocPath, tocText, lowerEntryMap, visitedXml) {
   for (const rawLine of tocText.split(/\r?\n/)) {
     const rel = rawLine.replace(/^\uFEFF/, '').trim();
     if (!rel || rel.startsWith('#') || rel.startsWith(';') || !/\.(?:lua|xml)$/i.test(rel)) {
       continue;
     }
-    const resolved = `${addonDir}/${rel.replace(/\\/g, '/').replace(/^\.\//, '')}`;
-    if (!zip.file(resolved) && !lowerEntries.has(resolved.toLowerCase())) {
+    const resolved = posix.normalize(`${addonDir}/${rel.replace(/\\/g, '/').replace(/^\.\//, '')}`);
+    const foundPath = findZipEntryPath(zip, resolved, lowerEntryMap);
+    if (!foundPath) {
       throw new Error(`${tocPath} 引用了包内不存在的文件：${rel}`);
+    }
+    if (/\.xml$/i.test(foundPath)) {
+      await assertXmlManifestEntriesExist(zip, foundPath, lowerEntryMap, visitedXml);
     }
   }
 }
@@ -149,9 +200,10 @@ export async function patchGse(zip) {
   zip.file(coreTocPath, patchedCoreToc);
   zip.file(guiTocPath, patchedGuiToc);
 
-  const lowerEntries = new Set(Object.keys(zip.files).map((k) => k.toLowerCase()));
-  assertTocEntriesExist(zip, ADDON_DIR, coreTocPath, patchedCoreToc, lowerEntries);
-  assertTocEntriesExist(zip, GUI_DIR, guiTocPath, patchedGuiToc, lowerEntries);
+  const lowerEntryMap = new Map(Object.keys(zip.files).map((k) => [k.toLowerCase(), k]));
+  const visitedXml = new Set();
+  await assertTocEntriesExist(zip, ADDON_DIR, coreTocPath, patchedCoreToc, lowerEntryMap, visitedXml);
+  await assertTocEntriesExist(zip, GUI_DIR, guiTocPath, patchedGuiToc, lowerEntryMap, visitedXml);
 
   const versionMatch = patchedCoreToc.match(/^##\s*Version:\s*(.+?)\s*$/m);
   return {
