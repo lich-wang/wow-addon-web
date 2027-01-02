@@ -17,6 +17,7 @@ import { patchForeverCleanse } from './locales/foreverCleanse.js';
 import { patchTargetPanel } from './locales/targetPanel.js';
 import { patchTinyInspect } from './locales/tinyInspect.js';
 import { patchTomTom } from './locales/tomtom.js';
+import { patchGse } from './locales/gse.js';
 import {
   BIGWIGS_CORE_FOLDERS,
   BIGWIGS_FOREVER_FOLDERS,
@@ -1774,6 +1775,29 @@ async function processThreatClassic2() {
   );
 }
 
+// 23. GSE (Gnome Sequencer Enhanced)：GitHub 官方正式版（含 GSE + GSE_GUI，原生支持 16001 与官方简中）
+async function processGSE() {
+  const cacheName = 'gse.zip';
+  const url = await resolveGitHubReleaseAsset(
+    'TimothyLuke/GSE-Advanced-Macro-Compiler',
+    name => /^GSE-[\d.]+\.zip$/i.test(name),
+    'https://github.com/TimothyLuke/GSE-Advanced-Macro-Compiler/releases/download/3.3.44/GSE-3.3.44.zip'
+  );
+  const rawBuf = await downloadBuffer(url, cacheName);
+  const pack = await loadUpstreamZip(rawBuf, 'GSE');
+  const { tocVersion } = await patchGse(pack);
+  const outBuf = await generateBundledZip(pack);
+  fs.writeFileSync(path.join(OUTPUT_DIR, 'gse.zip'), outBuf);
+  recordBundledVersion(
+    'gse',
+    tocVersion || (await readTocVersion(pack, 'GSE/GSE.toc')),
+    rawBuf.sourceUrl || url
+  );
+  console.log(
+    `[✓] gse.zip generated (${(outBuf.length / (1024 * 1024)).toFixed(2)} MB)`
+  );
+}
+
 async function ensureClientBinaries() {
   const downloadsDir = path.resolve('public/downloads');
   if (!fs.existsSync(downloadsDir)) {
@@ -1977,6 +2001,13 @@ async function main() {
     );
     return;
   }
+  if (onlyArg === 'gse') {
+    await processGSE();
+    await finalizeBundledTocs(['gse.zip']);
+    writeBundledVersions();
+    console.log(describeHosting(verifyAddonHosting({ ids: ['gse'], addonsDir: OUTPUT_DIR })));
+    return;
+  }
 
   console.log('=== Fetching & Bundling Curated Addons for wow.lich.tech ===');
   await ensureClientBinaries();
@@ -2001,12 +2032,13 @@ async function main() {
   await processDBM();
   await processDetails();
   await processThreatClassic2();
+  await processGSE();
   await processWoWF();
   await finalizeBundledTocs();
   writeBundledVersions();
   // 硬约束：每个插件的安装包都必须能在 public/ 下找到，绝不允许线上回退到外部下载源
   console.log(describeHosting(verifyAddonHosting({ ids: Object.keys(bundledVersions), addonsDir: OUTPUT_DIR })));
-  console.log('=== All 22 Addons successfully bundled & localized into public/addons/ ===');
+  console.log('=== All 23 Addons successfully bundled & localized into public/addons/ ===');
 }
 
 main().catch(err => {
