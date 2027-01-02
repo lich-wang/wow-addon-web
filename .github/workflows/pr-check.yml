@@ -196,6 +196,10 @@ jobs:
       - name: Run TomTom zhCN & TOC patch tests
         run: npm run test:tomtom
 
+      # 保障：GSE 的双目录 16001 清单、中文 TOC 元数据与 ModL_zhCN.lua 校验幂等
+      - name: Run GSE zhCN & TOC patch tests
+        run: npm run test:gse
+
       # 保障：BigWigs / DBM / Details! / ThreatClassic2 的 Forever 精简目录、16001 声明与官方简体中文资源校验
       - name: Run Forever raid addon pack tests
         run: npm run test:raid

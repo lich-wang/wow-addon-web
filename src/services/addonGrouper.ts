@@ -92,6 +92,17 @@ const KNOWN_BUNDLES: BundleRule[] = [
       return lower.startsWith('btwquests') && lower !== 'btwquests';
     },
   },
+  {
+    id: 'gse',
+    mainFolder: 'GSE',
+    matcher: (f) => {
+      const lower = f.toLowerCase();
+      return (
+        lower === 'gse2' ||
+        ((lower.startsWith('gse_') || lower.startsWith('gse-')) && lower !== 'gse')
+      );
+    },
+  },
 ];
 
 /**

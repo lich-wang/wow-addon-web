@@ -31,6 +31,7 @@
     "test:targetpanel": "node --test scripts/locales/targetPanel.test.mjs",
     "test:tinyinspect": "node --test scripts/locales/tinyInspect.test.mjs",
     "test:tomtom": "node --test scripts/locales/tomtom.test.mjs",
+    "test:gse": "node --test scripts/locales/gse.test.mjs",
     "test:raid": "node --test scripts/raid-addons.test.mjs",
     "test:live": "node --test scripts/verify-live-deploy.test.mjs",
     "test:cachekey": "node --experimental-strip-types --test scripts/addon-cache-key.test.mjs",

@@ -33,6 +33,7 @@ export const REQUIRED_ADDON_IDS = [
   'fogger',
   'forever-cleanse',
   'forever-mouse-tooltip',
+  'gse',
   'icehud',
   'layer-anarchy',
   'lueur',

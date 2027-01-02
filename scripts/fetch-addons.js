@@ -17,6 +17,7 @@ import { patchForeverCleanse } from './locales/foreverCleanse.js';
 import { patchTargetPanel } from './locales/targetPanel.js';
 import { patchTinyInspect } from './locales/tinyInspect.js';
 import { patchTomTom } from './locales/tomtom.js';
+import { patchGse } from './locales/gse.js';
 import {
   BIGWIGS_CORE_FOLDERS,
   BIGWIGS_FOREVER_FOLDERS,
@@ -1774,6 +1775,91 @@ async function processThreatClassic2() {
   );
 }
 
+// 23. GSE (Gnome Sequencer Enhanced)：GitHub 官方正式版（含 GSE + GSE_GUI，原生支持 16001 与官方简中）
+async function processGSE() {
+  const cacheName = 'gse.zip';
+  const FALLBACK_URL =
+    'https://github.com/TimothyLuke/GSE-Advanced-Macro-Compiler/releases/download/3.3.44/GSE-3.3.44.zip';
+
+  const latest = await getLatestGitHubRelease(
+    'TimothyLuke/GSE-Advanced-Macro-Compiler',
+    name => /^GSE-[\d.]+\.zip$/i.test(name)
+  );
+
+  const tryRemote = async (candidateUrl) => {
+    // 不传 cacheName：先通过完整 ZIP 与 patchGse 校验后再写入原始上游缓存，避免坏包覆盖好缓存
+    const rawBuf = await downloadBuffer(candidateUrl);
+    const pack = await loadUpstreamZip(rawBuf, 'GSE');
+    const { tocVersion } = await patchGse(pack);
+    writeUpstreamCache(cacheName, rawBuf, candidateUrl);
+    return { pack, tocVersion, sourceUrl: candidateUrl };
+  };
+
+  const tryCache = async () => {
+    const cachePath = path.join(UPSTREAM_CACHE_DIR, cacheName);
+    const cacheSourcePath = `${cachePath}.source`;
+    if (!fs.existsSync(cachePath)) return null;
+    const pack = await loadUpstreamZip(fs.readFileSync(cachePath), 'GSE');
+    const { tocVersion } = await patchGse(pack);
+    const sourceUrl = fs.existsSync(cacheSourcePath)
+      ? fs.readFileSync(cacheSourcePath, 'utf-8').trim() || 'cache://unknown'
+      : 'cache://unknown';
+    return { pack, tocVersion, sourceUrl };
+  };
+
+  let loaded = null;
+  let lastError = null;
+
+  if (latest?.url) {
+    try {
+      loaded = await tryRemote(latest.url);
+    } catch (err) {
+      lastError = err;
+      console.warn(`[Warn] GSE 最新版校验/下载失败（${err.message}），尝试回退到已校验缓存...`);
+    }
+  } else {
+    console.warn('[Warn] GSE: 查不到最新 GitHub Release，优先尝试已校验的本地上游缓存...');
+  }
+
+  // 查询失败或最新版校验失败时，优先复用此前已校验通过的本地缓存，避免把较新缓存回退到固定兜底版本
+  if (!loaded) {
+    try {
+      const cached = await tryCache();
+      if (cached) {
+        console.log(`[Cache Fallback] GSE using validated upstream cache: ${cached.sourceUrl}`);
+        loaded = cached;
+      }
+    } catch (cacheErr) {
+      lastError = cacheErr;
+      console.warn(`[Warn] GSE 本地缓存校验失败（${cacheErr.message}）`);
+    }
+  }
+
+  // 冷缓存（无可用本地缓存）时才回退到固定兜底版本
+  if (!loaded && latest?.url !== FALLBACK_URL) {
+    try {
+      loaded = await tryRemote(FALLBACK_URL);
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  if (!loaded) {
+    throw lastError || new Error('GSE download/validation failed and no usable cache is available');
+  }
+
+  const outBuf = await generateBundledZip(loaded.pack);
+  fs.writeFileSync(path.join(OUTPUT_DIR, 'gse.zip'), outBuf);
+  recordBundledVersion(
+    'gse',
+    loaded.tocVersion || (await readTocVersion(loaded.pack, 'GSE/GSE.toc')),
+    loaded.sourceUrl
+  );
+  console.log(
+    `[✓] gse.zip generated (${(outBuf.length / (1024 * 1024)).toFixed(2)} MB)`
+  );
+}
+
 async function ensureClientBinaries() {
   const downloadsDir = path.resolve('public/downloads');
   if (!fs.existsSync(downloadsDir)) {
@@ -1977,6 +2063,13 @@ async function main() {
     );
     return;
   }
+  if (onlyArg === 'gse') {
+    await processGSE();
+    await finalizeBundledTocs(['gse.zip']);
+    writeBundledVersions();
+    console.log(describeHosting(verifyAddonHosting({ ids: ['gse'], addonsDir: OUTPUT_DIR })));
+    return;
+  }
 
   console.log('=== Fetching & Bundling Curated Addons for wow.lich.tech ===');
   await ensureClientBinaries();
@@ -2001,12 +2094,13 @@ async function main() {
   await processDBM();
   await processDetails();
   await processThreatClassic2();
+  await processGSE();
   await processWoWF();
   await finalizeBundledTocs();
   writeBundledVersions();
   // 硬约束：每个插件的安装包都必须能在 public/ 下找到，绝不允许线上回退到外部下载源
   console.log(describeHosting(verifyAddonHosting({ ids: Object.keys(bundledVersions), addonsDir: OUTPUT_DIR })));
-  console.log('=== All 22 Addons successfully bundled & localized into public/addons/ ===');
+  console.log('=== All 23 Addons successfully bundled & localized into public/addons/ ===');
 }
 
 main().catch(err => {

@@ -49,6 +49,11 @@
     "hash": "effda9c81ae026950ae547e4acfc5678756c18ff23c62d778a14df12063d100f",
     "source": "https://github.com/Ninjaskurk/forever-mouse-tooltip/releases/download/v0.2.0/ForeverMouseTooltip-0.2.0.zip"
   },
+  "gse": {
+    "version": "v3.3.44",
+    "hash": "e7f9a0c814be5b1367f4528445896e92ec678ed5067d4bb61ef947bb67ed3740",
+    "source": "https://github.com/TimothyLuke/GSE-Advanced-Macro-Compiler/releases/download/3.3.44/GSE-3.3.44.zip"
+  },
   "icehud": {
     "version": "v1.17.38",
     "hash": "aa1818e04e500f6e8a0ba00ed2618379f9f2466d8ba1f2a845606388c5924f0b",
